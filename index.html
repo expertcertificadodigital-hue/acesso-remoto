@@ -307,8 +307,11 @@ async function liberar(k, el) {
 }
 
 async function negar(k, el) {
-  if (!confirm("Negar este pedido? O operador vai ter que chamar alguém no caixa.")) return;
-  try { await responder(k, {negar: true}); mostrar(el.querySelector(".msg"), "aviso", "Negando..."); acompanhar(k, el); }
+  const motivo = prompt("Negar este pedido?\n\nMotivo (opcional — aparece na tela do caixa):", "");
+  if (motivo === null) return;   // Cancelar
+  const dados = {negar: true};
+  if (motivo.trim()) dados.motivo = motivo.trim().slice(0, 200);
+  try { await responder(k, dados); mostrar(el.querySelector(".msg"), "aviso", "Negando..."); acompanhar(k, el); }
   catch (e) { mostrar(el.querySelector(".msg"), "erro", "✖ Não consegui enviar: " + e.message); }
 }
 
@@ -321,7 +324,7 @@ async function acompanhar(k, el) {
     if (!p) return;
     const r = p.resultado || {};
     if (p.estado === "liberado") { mostrar(el.querySelector(".msg"), "ok", "✔ Liberado no caixa."); fim(k, el); return; }
-    if (p.estado === "negado") { mostrar(el.querySelector(".msg"), "erro", "Pedido negado."); fim(k, el); return; }
+    if (p.estado === "negado") { mostrar(el.querySelector(".msg"), "erro", "Pedido negado. O caixa recebeu o aviso na tela."); fim(k, el); return; }
     if (p.estado && p.estado !== "aguardando") { mostrar(el.querySelector(".msg"), "aviso", NOMES[p.estado] || p.estado); fim(k, el); return; }
     if (r && r.ok === false && (r.quando || 0) >= env.quando - 2000) {
       env.visto = r.quando;
