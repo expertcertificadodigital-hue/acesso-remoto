@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F5FBF">
+<title>Liberações — Expert</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4' y='10' width='16' height='11' rx='2' fill='%231F5FBF'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3' fill='none' stroke='%231F5FBF' stroke-width='2.4'/%3E%3C/svg%3E">
+<style>
+  :root { --fundo:#F4F6F9; --cartao:#FFFFFF; --texto:#1B2430; --suave:#5B6675; --rotulo:#8A94A3; --borda:#E1E5EB;
+          --azul:#1F5FBF; --azul2:#174C99; --ok:#16875A; --erro:#C2362B; --aviso:#9A4A00; --avisof:#FFF6E5; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--fundo); color:var(--texto);
+              font:15px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  header { background:var(--azul); color:#fff; padding:14px 18px calc(14px) 18px; display:flex; align-items:center; gap:12px;
+           position:sticky; top:0; z-index:5; box-shadow:0 1px 3px rgba(0,0,0,.15); }
+  header h1 { font-size:17px; font-weight:600; margin:0; flex:1; }
+  header .quem { font-size:12px; opacity:.85; text-align:right; }
+  header button { background:rgba(255,255,255,.15); color:#fff; border:0; border-radius:8px; padding:7px 10px; font:inherit;
+                  font-size:13px; cursor:pointer; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  .cartao { background:var(--cartao); border:1px solid var(--borda); border-radius:12px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-size:13px; color:var(--suave); margin:10px 0 4px; }
+  input { width:100%; font:inherit; font-size:16px; padding:11px 12px; border:1px solid #C9D0DA; border-radius:8px; background:#fff;
+          color:var(--texto); }
+  input:focus { outline:2px solid var(--azul); outline-offset:-1px; border-color:var(--azul); }
+  .bt { font:inherit; font-weight:600; border:0; border-radius:8px; padding:12px 18px; cursor:pointer; background:var(--azul);
+        color:#fff; }
+  .bt:hover { background:var(--azul2); }
+  .bt[disabled] { opacity:.5; cursor:default; }
+  .bt.sec { background:#E9ECF1; color:var(--texto); }
+  .bt.sec:hover { background:#DDE2E9; }
+  .link { background:none; border:0; color:var(--azul); font:inherit; font-size:13px; cursor:pointer; padding:6px 0; }
+  .msg { font-size:14px; margin-top:10px; min-height:20px; }
+  .msg.erro { color:var(--erro); } .msg.ok { color:var(--ok); } .msg.aviso { color:var(--aviso); }
+  .titulo { font-size:13px; font-weight:600; color:var(--rotulo); letter-spacing:.04em; text-transform:uppercase; margin:18px 2px 8px; }
+  .vazio { text-align:center; color:var(--suave); padding:28px 10px; }
+  .vazio .grande { font-size:34px; margin-bottom:6px; }
+  .ped { border-left:4px solid var(--aviso); }
+  .ped .acao { font-size:17px; font-weight:600; }
+  .ped .info { color:var(--suave); font-size:13px; margin-top:2px; }
+  .ped .tempo { float:right; font-size:13px; font-weight:600; color:var(--aviso); background:var(--avisof);
+                padding:2px 8px; border-radius:20px; }
+  .foto { margin:12px 0 4px; background:#EEF1F5; border-radius:8px; min-height:60px; display:flex; align-items:center;
+          justify-content:center; color:var(--rotulo); font-size:13px; overflow:hidden; cursor:zoom-in; }
+  .foto img { width:100%; display:block; }
+  .linha { display:flex; gap:10px; } .linha > div { flex:1; }
+  .botoes { display:flex; gap:10px; margin-top:14px; } .botoes .bt { flex:1; }
+  .hist { display:flex; justify-content:space-between; gap:10px; padding:9px 2px; border-bottom:1px solid var(--borda);
+          font-size:13px; }
+  .hist:last-child { border-bottom:0; }
+  .hist .e { white-space:nowrap; font-weight:600; }
+  .e.liberado { color:var(--ok); } .e.negado { color:var(--erro); } .e.outro { color:var(--rotulo); }
+  #zoom { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center;
+          z-index:20; padding:10px; }
+  #zoom img { max-width:100%; max-height:100%; }
+  .rodape { text-align:center; color:var(--rotulo); font-size:12px; margin:20px 0 30px; }
+  .rodape a { color:var(--suave); }
+  .estado { font-size:12px; color:var(--rotulo); text-align:right; margin:-6px 2px 6px; }
+  .som { background:var(--avisof); color:var(--aviso); border:1px solid #F2D9AE; border-radius:10px; padding:10px 12px;
+         font-size:13px; margin-bottom:12px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔓 Liberações de senha</h1>
+  <div class="quem" id="quem"></div>
+  <button id="btSair" style="display:none">Sair</button>
+</header>
+<main>
+  <!-- LOGIN -->
+  <section id="telaLogin" style="display:none">
+    <div class="cartao" style="max-width:420px;margin:30px auto">
+      <div style="font-size:18px;font-weight:600">Entrar</div>
+      <div style="color:var(--suave);font-size:13px;margin-top:2px">Use o e-mail e a senha que o suporte cadastrou para você.</div>
+      <form id="fLogin">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="senha">Senha</label>
+        <input id="senha" type="password" autocomplete="current-password" required>
+        <div class="botoes"><button class="bt" type="submit">Entrar</button></div>
+      </form>
+      <button class="link" id="btEsqueci">Esqueci a senha</button>
+      <div class="msg" id="msgLogin"></div>
+    </div>
+  </section>
+
+  <!-- PEDIDOS -->
+  <section id="telaPedidos" style="display:none">
+    <div class="som" id="avisoSom" style="display:none">🔔 Toque aqui para ligar o aviso sonoro e as notificações de pedido.</div>
+    <div class="estado" id="estado"></div>
+    <div id="pedidos"></div>
+    <div class="titulo">Últimos pedidos</div>
+    <div class="cartao" id="historico"><div class="vazio" style="padding:10px">Nenhum pedido ainda.</div></div>
+  </section>
+  <div class="rodape">Suporte: Paulo Roberto · <a href="https://wa.me/5595991224269" target="_blank" rel="noopener">(95) 9 9122-4269</a></div>
+</main>
+<div id="zoom"><img alt=""></div>
+
+<script>
+"use strict";
+const API_KEY = "AIzaSyCJmQV3BmvliqoetJWSpv-dPskIv03Apds";
+const DB = "https://acesso-remoto-expert-default-rtdb.firebaseio.com".replace(/\/+$/, "");
+const CONSULTA_MS = 2500;
+const $ = (id) => document.getElementById(id);
+
+// ---------- sessão (Firebase Auth via REST)
+let sessao = null;   // {uid, email, idToken, refresh, expira}
+function guardarSessao() { try { localStorage.setItem("lib_sessao", JSON.stringify({refresh: sessao.refresh, email: sessao.email})); } catch (e) {} }
+function esquecerSessao() { try { localStorage.removeItem("lib_sessao"); } catch (e) {} }
+
+async function postJson(url, corpo, form) {
+  const r = await fetch(url, {method: "POST",
+    headers: {"Content-Type": form ? "application/x-www-form-urlencoded" : "application/json"},
+    body: form ? new URLSearchParams(corpo).toString() : JSON.stringify(corpo)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((d.error && (d.error.message || d.error)) || ("HTTP " + r.status));
+  return d;
+}
+const ERROS = {EMAIL_NOT_FOUND: "E-mail ou senha incorretos.", INVALID_PASSWORD: "E-mail ou senha incorretos.",
+  INVALID_LOGIN_CREDENTIALS: "E-mail ou senha incorretos.", USER_DISABLED: "Este acesso foi desativado.",
+  TOO_MANY_ATTEMPTS_TRY_LATER: "Muitas tentativas. Espere alguns minutos.", INVALID_EMAIL: "E-mail inválido."};
+const traduz = (e) => { const m = String(e.message || e); for (const k in ERROS) if (m.includes(k)) return ERROS[k]; return m; };
+
+async function entrar(email, senha) {
+  const d = await postJson("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + API_KEY,
+                           {email, password: senha, returnSecureToken: true});
+  sessao = {uid: d.localId, email: d.email, idToken: d.idToken, refresh: d.refreshToken, expira: Date.now() + (d.expiresIn - 120) * 1000};
+  guardarSessao();
+}
+async function renovar(refresh) {
+  const d = await postJson("https://securetoken.googleapis.com/v1/token?key=" + API_KEY,
+                           {grant_type: "refresh_token", refresh_token: refresh}, true);
+  sessao = {uid: d.user_id, email: (sessao && sessao.email) || "", idToken: d.id_token, refresh: d.refresh_token,
+            expira: Date.now() + (d.expires_in - 120) * 1000};
+  guardarSessao();
+}
+async function token() {
+  if (Date.now() > sessao.expira) await renovar(sessao.refresh);
+  return sessao.idToken;
+}
+async function db(caminho, metodo, dados, consulta) {
+  const q = new URLSearchParams(Object.assign({auth: await token()}, consulta || {}));
+  const r = await fetch(`${DB}/${caminho}.json?${q}`, {method: metodo || "GET",
+    headers: dados ? {"Content-Type": "application/json"} : {}, body: dados ? JSON.stringify(dados) : undefined});
+  if (r.status === 401) { const e = new Error("sem permissão"); e.permissao = true; throw e; }
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+// ---------- criptografia (RSA-OAEP SHA-256, chave nova a cada pedido, só o caixa abre)
+const b64paraBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+const bytesParaB64 = (u) => { let s = ""; const a = new Uint8Array(u); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
+async function cifrar(chaveB64, objeto) {
+  const chave = await crypto.subtle.importKey("spki", b64paraBytes(chaveB64), {name: "RSA-OAEP", hash: "SHA-256"}, false, ["encrypt"]);
+  return bytesParaB64(await crypto.subtle.encrypt({name: "RSA-OAEP"}, chave, new TextEncoder().encode(JSON.stringify(objeto))));
+}
+
+// ---------- estado da tela
+let gerente = null;          // {nome, cliente, maquinas:{id:true}}
+const pedidos = new Map();   // "maq|ped" -> pedido aguardando
+const enviados = new Map();  // "maq|ped" -> {quando, msg}
+const fotos = new Map();
+const avisados = new Set();
+let historico = [];
+let ultimoHist = 0;
+
+function hora(ms) { return ms ? new Date(ms).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"}) : ""; }
+function data(ms) { const d = new Date(ms); const hoje = new Date(); return d.toDateString() === hoje.toDateString() ? hora(ms) : d.toLocaleDateString("pt-BR", {day: "2-digit", month: "2-digit"}) + " " + hora(ms); }
+function esc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
+
+async function carregarGerente() {
+  gerente = await db(`gerentes/${sessao.uid}`);
+  if (!gerente) throw new Error("Seu e-mail ainda não tem lojas liberadas. Fale com o suporte.");
+  $("quem").innerHTML = `${esc(gerente.nome || sessao.email)}<br>${esc(gerente.cliente || "")}`;
+}
+
+async function consultar() {
+  const maqs = Object.keys((gerente && gerente.maquinas) || {});
+  const agora = Date.now();
+  const novos = new Map();
+  await Promise.all(maqs.map(async (maq) => {
+    const d = await db(`liberacoes/${maq}`, "GET", null, {orderBy: '"estado"', equalTo: '"aguardando"'});
+    for (const [ped, x] of Object.entries(d || {})) if (x && agora < (x.expira || 0) + 3000) novos.set(maq + "|" + ped, Object.assign({maq, ped}, x));
+  }));
+  // pedidos que saíram de "aguardando": mostra o resultado no histórico
+  for (const k of pedidos.keys()) if (!novos.has(k)) ultimoHist = 0;
+  const chegou = [...novos.keys()].filter((k) => !avisados.has(k));
+  chegou.forEach((k) => avisados.add(k));
+  pedidos.clear(); novos.forEach((v, k) => pedidos.set(k, v));
+  desenharPedidos();
+  if (chegou.length) avisar(novos.get(chegou[chegou.length - 1]));
+  document.title = pedidos.size ? `(${pedidos.size}) Liberações — Expert` : "Liberações — Expert";
+  if (Date.now() - ultimoHist > 30000) { ultimoHist = Date.now(); carregarHistorico(maqs).catch(() => {}); }
+}
+
+async function carregarHistorico(maqs) {
+  const lista = [];
+  await Promise.all(maqs.map(async (maq) => {
+    const d = await db(`liberacoes/${maq}`, "GET", null, {orderBy: '"criado"', limitToLast: 10});
+    for (const [ped, x] of Object.entries(d || {})) if (x && x.estado !== "aguardando") lista.push(Object.assign({maq, ped}, x));
+  }));
+  historico = lista.sort((a, b) => (b.criado || 0) - (a.criado || 0)).slice(0, 15);
+  desenharHistorico();
+}
+
+const NOMES = {liberado: "✔ Liberado", negado: "✖ Negado", expirado: "⌛ Expirou", fechado_no_caixa: "■ Resolvido no caixa"};
+function desenharHistorico() {
+  const el = $("historico");
+  if (!historico.length) { el.innerHTML = '<div class="vazio" style="padding:10px">Nenhum pedido ainda.</div>'; return; }
+  el.innerHTML = historico.map((x) => {
+    const por = x.resultado && x.resultado.por ? ` · ${esc(x.resultado.por)}` : "";
+    const cls = x.estado === "liberado" ? "liberado" : x.estado === "negado" ? "negado" : "outro";
+    return `<div class="hist"><div><b>${esc(x.acao)}</b> <span style="color:var(--rotulo)">(${esc(x.codigo)})</span><br>
+      <span style="color:var(--suave)">${esc(x.computador)} · ${esc(x.operador || "—")} · ${data(x.criado)}${por}</span></div>
+      <div class="e ${cls}">${NOMES[x.estado] || esc(x.estado)}</div></div>`;
+  }).join("");
+}
+
+function desenharPedidos() {
+  const caixa = $("pedidos");
+  if (!pedidos.size && !caixa.querySelector("[data-fixo]")) {
+    caixa.innerHTML = `<div class="cartao vazio"><div class="grande">✅</div>Nenhum pedido aguardando.<br>
+      <span style="font-size:13px">Deixe esta página aberta: quando um caixa pedir senha, ele aparece aqui.</span></div>`;
+    return;
+  }
+  // mantém o que já está na tela (não apaga o que o gerente está digitando)
+  // o cartão que o gerente respondeu fica até mostrar o resultado (fim() tira depois)
+  [...caixa.querySelectorAll("[data-k]")].forEach((el) => { if (!pedidos.has(el.dataset.k) && !el.dataset.fixo) el.remove(); });
+  caixa.querySelectorAll(".vazio").forEach((el) => el.remove());
+  for (const [k, x] of [...pedidos.entries()].sort((a, b) => (a[1].criado || 0) - (b[1].criado || 0))) {
+    let el = caixa.querySelector(`[data-k="${k}"]`);
+    if (!el) { el = criarCartao(k, x); caixa.appendChild(el); }
+    const resto = Math.max(0, Math.round(((x.expira || 0) - Date.now()) / 1000));
+    el.querySelector(".tempo").textContent = resto + " s";
+    const r = x.resultado, env = enviados.get(k), m = el.querySelector(".msg");
+    if (r && !r.ok && env && (r.quando || 0) >= env.quando - 2000 && env.visto !== r.quando) {
+      env.visto = r.quando;
+      mostrar(m, "erro", "✖ O Etrade recusou: " + String(r.msg || "").replace("recusado: ", "") + ". Confira e tente de novo.");
+      el.querySelector(".bl").disabled = false;
+    }
+  }
+}
+
+function criarCartao(k, x) {
+  const el = document.createElement("div");
+  el.className = "cartao ped"; el.dataset.k = k;
+  el.innerHTML = `<span class="tempo"></span>
+    <div class="acao">${esc(x.acao)} <span style="color:var(--rotulo);font-weight:400">(${esc(x.codigo)})</span></div>
+    <div class="info">${esc(x.loja || x.cliente)}</div>
+    <div class="info">Caixa: <b>${esc(x.computador)}</b> · Operador: <b>${esc(x.operador || "—")}</b> · ${hora(x.criado)}</div>
+    <div class="foto">carregando a foto...</div>
+    <div class="linha">
+      <div><label>Usuário do Etrade</label><input class="u" autocomplete="off" autocapitalize="off" inputmode="text"></div>
+      <div><label>Senha</label><input class="s" type="password" autocomplete="off"></div>
+    </div>
+    <div class="botoes"><button class="bt bl">Liberar</button><button class="bt sec bn">Negar</button></div>
+    <div class="msg"></div>`;
+  try { el.querySelector(".u").value = localStorage.getItem("lib_usuario") || ""; } catch (e) {}
+  el.querySelector(".bl").onclick = () => liberar(k, el);
+  el.querySelector(".s").addEventListener("keydown", (e) => { if (e.key === "Enter") liberar(k, el); });
+  el.querySelector(".bn").onclick = () => negar(k, el);
+  carregarFoto(x, el.querySelector(".foto"));
+  return el;
+}
+
+async function carregarFoto(x, alvo) {
+  try {
+    const d = await db(`liberacoes_foto/${x.maq}/${x.ped}`);
+    if (!d || !d.img) { alvo.textContent = "(sem foto)"; return; }
+    const img = new Image(); img.src = "data:image/jpeg;base64," + d.img; img.alt = "Tela do caixa";
+    alvo.textContent = ""; alvo.appendChild(img);
+    alvo.onclick = () => { $("zoom").querySelector("img").src = img.src; $("zoom").style.display = "flex"; };
+  } catch (e) { alvo.textContent = "(foto não carregou)"; }
+}
+$("zoom").onclick = () => { $("zoom").style.display = "none"; };
+
+function mostrar(el, tipo, texto) { el.className = "msg " + tipo; el.textContent = texto; }
+
+async function responder(k, dados) {
+  const x = pedidos.get(k);
+  const n = Date.now() + "." + Math.random().toString(36).slice(2, 8);
+  await db(`liberacoes_resposta/${x.maq}/${x.ped}`, "PUT",
+           Object.assign(dados, {por: (gerente && gerente.nome) || sessao.email, quando: Date.now(), n}));
+  enviados.set(k, {quando: Date.now()});
+  const el = document.querySelector(`[data-k="${k}"]`); if (el) el.dataset.fixo = "1";
+}
+
+async function liberar(k, el) {
+  const x = pedidos.get(k), m = el.querySelector(".msg");
+  const u = el.querySelector(".u").value.trim(), sEl = el.querySelector(".s");
+  if (!x) return;
+  if (!u || !sEl.value) { mostrar(m, "erro", "Digite o usuário e a senha do Etrade."); return; }
+  el.querySelector(".bl").disabled = true;
+  try {
+    const cifrado = await cifrar(x.chave, {u, s: sEl.value, ped: x.ped});
+    sEl.value = "";
+    try { localStorage.setItem("lib_usuario", u); } catch (e) {}
+    await responder(k, {cifrado});
+    mostrar(m, "aviso", "⏳ Enviado. Aguardando o caixa...");
+    acompanhar(k, el);
+  } catch (e) {
+    sEl.value = "";
+    el.querySelector(".bl").disabled = false;
+    mostrar(m, "erro", "✖ Não consegui enviar: " + (e.permissao ? "sem permissão para esta loja." : e.message));
+  }
+}
+
+async function negar(k, el) {
+  if (!confirm("Negar este pedido? O operador vai ter que chamar alguém no caixa.")) return;
+  try { await responder(k, {negar: true}); mostrar(el.querySelector(".msg"), "aviso", "Negando..."); acompanhar(k, el); }
+  catch (e) { mostrar(el.querySelector(".msg"), "erro", "✖ Não consegui enviar: " + e.message); }
+}
+
+// acompanha um pedido até ele sair de "aguardando" (o caixa grava o resultado)
+async function acompanhar(k, el) {
+  const x = pedidos.get(k) || pedidoDe(k); const env = enviados.get(k);
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let p; try { p = await db(`liberacoes/${x.maq}/${x.ped}`); } catch (e) { continue; }
+    if (!p) return;
+    const r = p.resultado || {};
+    if (p.estado === "liberado") { mostrar(el.querySelector(".msg"), "ok", "✔ Liberado no caixa."); fim(k, el); return; }
+    if (p.estado === "negado") { mostrar(el.querySelector(".msg"), "erro", "Pedido negado."); fim(k, el); return; }
+    if (p.estado && p.estado !== "aguardando") { mostrar(el.querySelector(".msg"), "aviso", NOMES[p.estado] || p.estado); fim(k, el); return; }
+    if (r && r.ok === false && (r.quando || 0) >= env.quando - 2000) {
+      env.visto = r.quando;
+      mostrar(el.querySelector(".msg"), "erro", "✖ O Etrade recusou: " + String(r.msg || "").replace("recusado: ", "") + ". Confira e tente de novo.");
+      el.querySelector(".bl").disabled = false; delete el.dataset.fixo; return;
+    }
+  }
+  delete el.dataset.fixo;
+}
+function pedidoDe(k) { const [maq, ped] = k.split("|"); return {maq, ped}; }
+function fim(k, el) {
+  el.querySelectorAll("input,button").forEach((b) => (b.disabled = true));
+  avisados.add(k);
+  setTimeout(() => { el.remove(); pedidos.delete(k); desenharPedidos(); ultimoHist = 0; }, 6000);
+}
+
+// ---------- aviso de pedido novo (som, vibração, notificação)
+let audio = null;
+function ligarSom() {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+  $("avisoSom").style.display = "none";
+}
+$("avisoSom").onclick = ligarSom;
+function bip() {
+  if (!audio) return;
+  [0, 0.25].forEach((t) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.25, audio.currentTime + t); g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + t + 0.2);
+    o.start(audio.currentTime + t); o.stop(audio.currentTime + t + 0.22);
+  });
+}
+function avisar(x) {
+  bip();
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    try { new Notification("Pedido de senha — " + (x.computador || "caixa"), {body: `${x.acao} (${x.codigo}) · ${x.operador || ""}`, tag: x.ped}); } catch (e) {}
+  }
+}
+
+// ---------- ciclo
+let rodando = false, falhas = 0;
+async function ciclo() {
+  if (rodando) return; rodando = true;
+  try { await consultar(); falhas = 0; $("estado").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-BR"); }
+  catch (e) {
+    falhas++;
+    if (e.permissao) { try { await carregarGerente(); } catch (e2) { sair(e2.message); rodando = false; return; } }
+    $("estado").textContent = falhas > 2 ? "⚠ Sem conexão — tentando de novo..." : "";
+  }
+  rodando = false;
+}
+
+async function abrirPedidos() {
+  await carregarGerente();
+  $("telaLogin").style.display = "none"; $("telaPedidos").style.display = "block"; $("btSair").style.display = "";
+  $("avisoSom").style.display = (audio && Notification.permission !== "default") ? "none" : "block";
+  desenharPedidos();
+  await ciclo();
+  setInterval(ciclo, CONSULTA_MS);
+}
+function telaLogin(msg) {
+  $("telaPedidos").style.display = "none"; $("telaLogin").style.display = "block"; $("btSair").style.display = "none";
+  $("quem").textContent = "";
+  if (msg) mostrar($("msgLogin"), "erro", msg);
+}
+function sair(msg) { esquecerSessao(); sessao = null; location.hash = ""; telaLogin(msg); setTimeout(() => location.reload(), msg ? 4000 : 0); }
+$("btSair").onclick = () => { if (confirm("Sair desta conta neste aparelho?")) sair(); };
+
+$("fLogin").onsubmit = async (ev) => {
+  ev.preventDefault();
+  mostrar($("msgLogin"), "aviso", "Entrando...");
+  try { await entrar($("email").value.trim(), $("senha").value); $("senha").value = ""; ligarSom(); await abrirPedidos(); }
+  catch (e) { mostrar($("msgLogin"), "erro", traduz(e)); }
+};
+$("btEsqueci").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!email) { mostrar($("msgLogin"), "erro", "Digite seu e-mail primeiro."); return; }
+  try {
+    await postJson("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + API_KEY, {requestType: "PASSWORD_RESET", email});
+    mostrar($("msgLogin"), "ok", "Enviamos um e-mail para você criar uma nova senha.");
+  } catch (e) { mostrar($("msgLogin"), "erro", traduz(e)); }
+};
+
+(async () => {
+  if (!window.crypto || !crypto.subtle) { telaLogin("Abra esta página pelo endereço https (o navegador bloqueia a criptografia)."); return; }
+  let salvo = null; try { salvo = JSON.parse(localStorage.getItem("lib_sessao") || "null"); } catch (e) {}
+  if (salvo && salvo.refresh) {
+    try { sessao = {email: salvo.email}; await renovar(salvo.refresh); await abrirPedidos(); return; }
+    catch (e) { esquecerSessao(); }
+  }
+  telaLogin();
+})();
+</script>
+</body>
+</html>
