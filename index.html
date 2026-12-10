@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1F5FBF">
 <title>Liberações — Expert</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Liberações">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4' y='10' width='16' height='11' rx='2' fill='%231F5FBF'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3' fill='none' stroke='%231F5FBF' stroke-width='2.4'/%3E%3C/svg%3E">
 <style>
   :root { --fundo:#F4F6F9; --cartao:#FFFFFF; --texto:#1B2430; --suave:#5B6675; --rotulo:#8A94A3; --borda:#E1E5EB;
@@ -57,6 +61,11 @@
   .rodape { text-align:center; color:var(--rotulo); font-size:12px; margin:20px 0 30px; }
   .rodape a { color:var(--suave); }
   .estado { font-size:12px; color:var(--rotulo); text-align:right; margin:-6px 2px 6px; }
+  .notif { background:#EAF2FF; border:1px solid #C7DBFB; border-radius:12px; padding:12px 14px; margin-bottom:12px;
+           font-size:14px; display:flex; gap:12px; align-items:center; }
+  .notif .t { flex:1; } .notif .t b { display:block; } .notif .t span { color:var(--suave); font-size:13px; }
+  .notif.ok { background:#EAF7F1; border-color:#BFE6D4; }
+  .notif .bt { padding:9px 14px; font-size:14px; white-space:nowrap; }
   .som { background:var(--avisof); color:var(--aviso); border:1px solid #F2D9AE; border-radius:10px; padding:10px 12px;
          font-size:13px; margin-bottom:12px; cursor:pointer; }
 </style>
@@ -87,7 +96,11 @@
 
   <!-- PEDIDOS -->
   <section id="telaPedidos" style="display:none">
-    <div class="som" id="avisoSom" style="display:none">🔔 Toque aqui para ligar o aviso sonoro e as notificações de pedido.</div>
+    <div class="notif" id="cartaoNotif" style="display:none">
+      <div class="t" id="notifTexto"></div>
+      <button class="bt" id="btNotif" style="display:none">Ativar</button>
+    </div>
+    <div class="som" id="avisoSom" style="display:none">🔊 Toque aqui para ligar o som de aviso enquanto a página está aberta.</div>
     <div class="estado" id="estado"></div>
     <div id="pedidos"></div>
     <div class="titulo">Últimos pedidos</div>
@@ -102,6 +115,7 @@
 const API_KEY = "AIzaSyCJmQV3BmvliqoetJWSpv-dPskIv03Apds";
 const DB = "https://acesso-remoto-expert-default-rtdb.firebaseio.com".replace(/\/+$/, "");
 const CONSULTA_MS = 2500;
+const VAPID_PUBLICA = "BDmlZsNXlxJN1ORzQdXzWtaHtVboKypMZd4oh3F7iG3JwYIs761uVn1xtZ5NxtUtGHun6Bo858cmfEPTrGDQaIQ";
 const $ = (id) => document.getElementById(id);
 
 // ---------- sessão (Firebase Auth via REST)
@@ -345,7 +359,6 @@ function fim(k, el) {
 let audio = null;
 function ligarSom() {
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
-  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
   $("avisoSom").style.display = "none";
 }
 $("avisoSom").onclick = ligarSom;
@@ -361,9 +374,94 @@ function bip() {
 function avisar(x) {
   bip();
   try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
-  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+  if (document.hidden && !pushLigado && "Notification" in window && Notification.permission === "granted") {
     try { new Notification("Pedido de senha — " + (x.computador || "caixa"), {body: `${x.acao} (${x.codigo}) · ${x.operador || ""}`, tag: x.ped}); } catch (e) {}
   }
+}
+
+// ---------- aviso no celular com a página fechada (Web Push)
+const ehIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const instalado = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+let pushLigado = false;
+const pushSuportado = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+async function idInscricao(endpoint) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
+  return sessao.uid + "_" + [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function nomeAparelho() {
+  const u = navigator.userAgent;
+  const so = /android/i.test(u) ? "Android" : ehIOS ? "iPhone/iPad" : /windows/i.test(u) ? "Windows" : /mac/i.test(u) ? "Mac" : "Outro";
+  const nav = /edg\//i.test(u) ? "Edge" : /chrome|crios/i.test(u) ? "Chrome" : /firefox|fxios/i.test(u) ? "Firefox" : /safari/i.test(u) ? "Safari" : "";
+  return (so + " " + nav).trim();
+}
+async function gravarInscricao(sub) {
+  const j = sub.toJSON();
+  const id = await idInscricao(j.endpoint);
+  const dados = {endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, aparelho: nomeAparelho(), quando: Date.now()};
+  await db(`gerentes/${sessao.uid}/push/${id}`, "PUT", dados);
+  await Promise.all(Object.keys((gerente && gerente.maquinas) || {}).map((maq) => db(`push/${maq}/${id}`, "PUT", dados).catch(() => {})));
+}
+function cartaoNotif(tipo, html, botao) {
+  const c = $("cartaoNotif");
+  c.style.display = "flex"; c.className = "notif" + (tipo === "ok" ? " ok" : "");
+  $("notifTexto").innerHTML = html;
+  $("btNotif").style.display = botao ? "" : "none";
+  if (botao) $("btNotif").textContent = botao;
+}
+async function verificarNotificacoes() {
+  if (!pushSuportado) {
+    if (ehIOS && !instalado) cartaoNotif("", "<b>Receba os avisos como no WhatsApp</b><span>No iPhone: toque em Compartilhar " +
+      "(o quadrado com a seta) → <b>Adicionar à Tela de Início</b>. Depois abra pelo ícone \"Liberações\" e entre de novo.</span>");
+    else cartaoNotif("", "<b>Este navegador não recebe avisos com a página fechada.</b><span>Use o Chrome (Android/computador) " +
+      "ou, no iPhone, adicione à Tela de Início.</span>");
+    return;
+  }
+  if (Notification.permission === "denied") {
+    cartaoNotif("", "<b>Os avisos estão bloqueados neste aparelho.</b><span>Libere as notificações deste site nas configurações " +
+      "do navegador e recarregue a página.</span>");
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === "granted") {
+      await gravarInscricao(sub);   // renova (pega caixas novos)
+      pushLigado = true;
+      cartaoNotif("ok", "<b>✔ Avisos ligados neste aparelho</b><span>Mesmo com a página fechada, o celular avisa quando um caixa pedir senha.</span>");
+      return;
+    }
+  } catch (e) { /* segue para o botão */ }
+  cartaoNotif("", "<b>🔔 Receber avisos como no WhatsApp</b><span>O celular avisa quando um caixa pedir senha, mesmo com a página fechada.</span>", "Ativar");
+}
+async function ativarNotificacoes() {
+  $("btNotif").disabled = true;
+  try {
+    ligarSom();
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { await verificarNotificacoes(); return; }
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64uParaBytes(VAPID_PUBLICA)});
+    await gravarInscricao(sub);
+    await verificarNotificacoes();
+  } catch (e) {
+    cartaoNotif("", "<b>Não consegui ligar os avisos.</b><span>" + esc(e.message || e) + "</span>", "Tentar de novo");
+  } finally { $("btNotif").disabled = false; }
+}
+$("btNotif").onclick = ativarNotificacoes;
+function b64uParaBytes(t) { return b64paraBytes(t.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - t.length % 4) % 4)); }
+async function desligarNotificacoes() {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const id = await idInscricao(sub.endpoint);
+    await db(`gerentes/${sessao.uid}/push/${id}`, "DELETE").catch(() => {});
+    await Promise.all(Object.keys((gerente && gerente.maquinas) || {}).map((maq) => db(`push/${maq}/${id}`, "DELETE").catch(() => {})));
+    await sub.unsubscribe();
+  } catch (e) {}
 }
 
 // ---------- ciclo
@@ -382,7 +480,8 @@ async function ciclo() {
 async function abrirPedidos() {
   await carregarGerente();
   $("telaLogin").style.display = "none"; $("telaPedidos").style.display = "block"; $("btSair").style.display = "";
-  $("avisoSom").style.display = (audio && Notification.permission !== "default") ? "none" : "block";
+  $("avisoSom").style.display = audio ? "none" : "block";
+  verificarNotificacoes();
   desenharPedidos();
   await ciclo();
   setInterval(ciclo, CONSULTA_MS);
@@ -393,7 +492,11 @@ function telaLogin(msg) {
   if (msg) mostrar($("msgLogin"), "erro", msg);
 }
 function sair(msg) { esquecerSessao(); sessao = null; location.hash = ""; telaLogin(msg); setTimeout(() => location.reload(), msg ? 4000 : 0); }
-$("btSair").onclick = () => { if (confirm("Sair desta conta neste aparelho?")) sair(); };
+$("btSair").onclick = async () => {
+  if (!confirm("Sair desta conta neste aparelho? Os avisos no celular também param.")) return;
+  await desligarNotificacoes();
+  sair();
+};
 
 $("fLogin").onsubmit = async (ev) => {
   ev.preventDefault();
