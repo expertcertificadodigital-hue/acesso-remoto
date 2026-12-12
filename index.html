@@ -68,6 +68,22 @@
   .notif .bt { padding:9px 14px; font-size:14px; white-space:nowrap; }
   .som { background:var(--avisof); color:var(--aviso); border:1px solid #F2D9AE; border-radius:10px; padding:10px 12px;
          font-size:13px; margin-bottom:12px; cursor:pointer; }
+  /* painel do suporte (só para o login do suporte) */
+  .busca { margin-bottom:10px; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .chip { border:1px solid var(--borda); background:var(--cartao); border-radius:20px; padding:6px 12px; font-size:13px; cursor:pointer; }
+  .chip.sel { background:var(--azul); color:#fff; border-color:var(--azul); }
+  .resumo { display:flex; gap:10px; margin-bottom:12px; }
+  .resumo div { flex:1; background:var(--cartao); border:1px solid var(--borda); border-radius:12px; padding:10px; text-align:center; }
+  .resumo b { display:block; font-size:22px; } .resumo span { font-size:12px; color:var(--suave); }
+  .cli { font-weight:600; font-size:15px; margin-bottom:6px; }
+  .maq { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-top:1px solid var(--borda); font-size:14px; }
+  .maq:first-of-type { border-top:0; }
+  .ponto { width:10px; height:10px; border-radius:50%; margin-top:5px; flex:none; }
+  .ponto.on { background:var(--ok); } .ponto.off { background:var(--erro); }
+  .maq .n { flex:1; } .maq .n small { display:block; color:var(--suave); font-size:12px; }
+  .tag { display:inline-block; font-size:11px; font-weight:600; border-radius:10px; padding:1px 7px; margin:3px 4px 0 0; }
+  .tag.r { background:#FDECEB; color:var(--erro); } .tag.a { background:var(--avisof); color:var(--aviso); }
 </style>
 </head>
 <body>
@@ -105,6 +121,15 @@
     <div id="pedidos"></div>
     <div class="titulo">Últimos pedidos</div>
     <div class="cartao" id="historico"><div class="vazio" style="padding:10px">Nenhum pedido ainda.</div></div>
+  </section>
+  <!-- PAINEL DO SUPORTE (só aparece para o login do suporte) -->
+  <section id="telaSuporte" style="display:none">
+    <div class="estado" id="estadoSup"></div>
+    <div class="resumo"><div><b id="nTotal">0</b><span>computadores</span></div><div><b id="nOn" style="color:var(--ok)">0</b><span>online</span></div>
+      <div><b id="nOff" style="color:var(--erro)">0</b><span>offline</span></div><div><b id="nAl" style="color:var(--aviso)">0</b><span>com alerta</span></div></div>
+    <input class="busca" id="buscaSup" placeholder="Pesquisar cliente ou computador" autocomplete="off">
+    <div class="chips" id="chipsSup"></div>
+    <div id="listaSup"></div>
   </section>
   <div class="rodape">Suporte: Paulo Roberto · <a href="https://wa.me/5595991224269" target="_blank" rel="noopener">(95) 9 9122-4269</a></div>
 </main>
@@ -477,7 +502,72 @@ async function ciclo() {
   rodando = false;
 }
 
+// ---------- painel do suporte no celular (v1.79.0): só leitura, sem senhas
+const EMAIL_SUPORTE = "expertcertificadodigital@gmail.com";
+let maquinas = {}, filtroSup = "todos";
+function problemasMaq(d, agora) {
+  const p = [], al = d.alertas || {};
+  const ts = d.ultimo_contato || 0, on = ts && agora - ts <= 3 * 60000;
+  if (!on) p.push(["r", ts ? "offline há " + tempo(agora - ts) : "offline"]);
+  const bk = d.backup || {};
+  if (bk.existe && bk.ultimo && agora / 1000 - bk.ultimo > 26 * 3600) p.push(["r", "backup atrasado"]);
+  const f = d.fiscal || {};
+  if (f.verificado && (f.pendentes || f.contingencia || f.rejeitadas)) p.push(["a", (f.pendentes || f.contingencia || f.rejeitadas) + " nota(s) pendente(s)"]);
+  if (al.cert_validade) { const dias = Math.floor((new Date(al.cert_validade + "T00:00:00") - new Date(new Date().toDateString())) / 86400000);
+    if (dias <= 15) p.push([dias <= 0 ? "r" : "a", dias < 0 ? "certificado vencido" : "certificado vence em " + dias + " dia(s)"]); }
+  for (const s of (al.sql || [])) if (/parado|stopped/i.test(s.estado || "")) p.push(["r", "SQL parado"]);
+  const bl = al.bloqueio || {};
+  if (bl.efetivo === "bloqueado") p.push(["r", "bloqueado (mensalidade)"]); else if (bl.efetivo === "aviso") p.push(["a", "aviso de mensalidade"]);
+  const sa = al.saude || {};
+  for (const dk of (sa.discos || [])) if (dk.total && (dk.livre < 8 * 1024 ** 3 || dk.livre / dk.total < .1)) p.push([dk.livre / dk.total < .03 ? "r" : "a", "disco " + dk.l + " com pouco espaço"]);
+  const err = (al.erros || []).filter((e) => agora / 1000 - (e.u || 0) < 86400).length;
+  if (err) p.push(["a", err + " erro(s) em 24 h"]);
+  return {on, p};
+}
+function tempo(ms) { const m = Math.round(ms / 60000); return m < 60 ? m + " min" : m < 2880 ? Math.round(m / 60) + " h" : Math.round(m / 1440) + " dias"; }
+function desenharSuporte() {
+  const agora = Date.now(), busca = $("buscaSup").value.trim().toLowerCase();
+  const grupos = {}; let nOn = 0, nOff = 0, nAl = 0, total = 0;
+  for (const [k, d] of Object.entries(maquinas)) {
+    if (!d || typeof d !== "object") continue;
+    total++; const r = problemasMaq(d, agora); r.on ? nOn++ : nOff++; if (r.p.length) nAl++;
+    if (filtroSup === "off" && r.on) continue;
+    if (filtroSup === "alerta" && !r.p.length) continue;
+    if (busca && !((d.cliente || "") + " " + (d.computador || "")).toLowerCase().includes(busca)) continue;
+    (grupos[d.cliente || "(sem cliente)"] = grupos[d.cliente || "(sem cliente)"] || []).push([d, r]);
+  }
+  $("nTotal").textContent = total; $("nOn").textContent = nOn; $("nOff").textContent = nOff; $("nAl").textContent = nAl;
+  $("chipsSup").innerHTML = [["todos", "Todos"], ["alerta", "Com alerta"], ["off", "Offline"]].map(([v, t]) =>
+    `<span class="chip ${filtroSup === v ? "sel" : ""}" data-f="${v}">${t}</span>`).join("");
+  $("chipsSup").querySelectorAll(".chip").forEach((c) => c.onclick = () => { filtroSup = c.dataset.f; desenharSuporte(); });
+  const nomes = Object.keys(grupos).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  $("listaSup").innerHTML = nomes.length ? nomes.map((cli) => `<div class="cartao"><div class="cli">${esc(cli)}</div>` +
+    grupos[cli].sort((a, b) => (a[0].computador || "").localeCompare(b[0].computador || "")).map(([d, r]) =>
+      `<div class="maq"><div class="ponto ${r.on ? "on" : "off"}"></div><div class="n">${esc(d.computador || "")}` +
+      `<small>v${esc(d.versao || "?")}${d.usuario ? " · " + esc(d.usuario) : ""}</small>` +
+      r.p.map(([c, t]) => `<span class="tag ${c}">${esc(t)}</span>`).join("") + `</div></div>`).join("") + `</div>`).join("")
+    : `<div class="vazio">Nenhum computador nesta lista.</div>`;
+}
+let detalhesSup = {}, tDetalhes = 0;
+async function cicloSuporte() {
+  try {
+    maquinas = (await db("maquinas")) || {};
+    if (Date.now() - tDetalhes > 300000) { try { detalhesSup = (await db("detalhes")) || {}; } catch (e) {} tDetalhes = Date.now(); }
+    for (const [k, det] of Object.entries(detalhesSup)) if (maquinas[k] && det && det.erros) { maquinas[k].alertas = maquinas[k].alertas || {}; maquinas[k].alertas.erros = det.erros; }
+    desenharSuporte(); $("estadoSup").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-BR"); }
+  catch (e) { $("estadoSup").textContent = "⚠ Sem conexão — tentando de novo..."; }
+}
+async function abrirSuporte() {
+  $("telaLogin").style.display = "none"; $("telaSuporte").style.display = "block"; $("btSair").style.display = "";
+  $("quem").textContent = "Suporte";
+  document.querySelector("header h1").textContent = "🖥 Computadores dos clientes";
+  $("buscaSup").oninput = desenharSuporte;
+  await cicloSuporte();
+  setInterval(cicloSuporte, 30000);
+}
+
 async function abrirPedidos() {
+  if ((sessao.email || "").toLowerCase() === EMAIL_SUPORTE) { await abrirSuporte(); return; }
   await carregarGerente();
   $("telaLogin").style.display = "none"; $("telaPedidos").style.display = "block"; $("btSair").style.display = "";
   $("avisoSom").style.display = audio ? "none" : "block";
