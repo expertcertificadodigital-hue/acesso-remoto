@@ -84,6 +84,33 @@
   .maq .n { flex:1; } .maq .n small { display:block; color:var(--suave); font-size:12px; }
   .tag { display:inline-block; font-size:11px; font-weight:600; border-radius:10px; padding:1px 7px; margin:3px 4px 0 0; }
   .tag.r { background:#FDECEB; color:var(--erro); } .tag.a { background:var(--avisof); color:var(--aviso); }
+  .tag.o { background:#EAF7F1; color:var(--ok); }
+  /* v1.80.8: abas, cartões, mensalidade e código de emergência */
+  .abas { display:flex; gap:6px; background:#E6EAF0; padding:4px; border-radius:12px; margin-bottom:12px; }
+  .abas button { flex:1; border:0; background:none; font:inherit; font-weight:600; font-size:14px; color:var(--suave);
+                 padding:9px 6px; border-radius:9px; cursor:pointer; }
+  .abas button.sel { background:#fff; color:var(--texto); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .abas .n { display:inline-block; min-width:20px; font-size:12px; background:var(--erro); color:#fff; border-radius:10px;
+             padding:0 6px; margin-left:4px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:8px; margin-bottom:12px; }
+  .card { background:var(--cartao); border:1px solid var(--borda); border-radius:12px; padding:9px 10px; cursor:pointer;
+          -webkit-tap-highlight-color:transparent; }
+  .card b { display:block; font-size:22px; font-weight:600; line-height:1.2; }
+  .card span { font-size:12px; color:var(--suave); }
+  .card.sel { border:2px solid var(--azul); padding:8px 9px; }
+  .card.zero b { color:var(--rotulo) !important; }
+  .filtro { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:var(--azul); margin:-4px 2px 10px; }
+  .filtro button { border:0; background:#EAF2FF; color:var(--azul); border-radius:14px; padding:4px 10px; font:inherit; cursor:pointer; }
+  .bt.mini { padding:7px 11px; font-size:13px; }
+  .mens .topo { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+  .mens .est { font-size:12px; font-weight:700; border-radius:10px; padding:2px 9px; white-space:nowrap; }
+  .mens .est.r { background:#FDECEB; color:var(--erro); } .mens .est.a { background:var(--avisof); color:var(--aviso); }
+  .mens .inf { color:var(--suave); font-size:13px; margin:4px 0 8px; }
+  #modal { position:fixed; inset:0; background:rgba(15,20,30,.55); display:none; align-items:flex-end; justify-content:center; z-index:30; }
+  #modal .caixa { background:#fff; width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:20px 18px 26px; }
+  #modal .cod { font-size:40px; font-weight:700; letter-spacing:6px; text-align:center; color:#1747A6; margin:10px 0 4px;
+                font-variant-numeric:tabular-nums; }
+  #modal .sub { text-align:center; color:var(--suave); font-size:13px; }
 </style>
 </head>
 <body>
@@ -124,16 +151,20 @@
   </section>
   <!-- PAINEL DO SUPORTE (só aparece para o login do suporte) -->
   <section id="telaSuporte" style="display:none">
+    <div class="abas"><button data-aba="sit" class="sel">Situação</button><button data-aba="mens">Mensalidade<span class="n" id="nMens" style="display:none"></span></button></div>
     <div class="estado" id="estadoSup"></div>
-    <div class="resumo"><div><b id="nTotal">0</b><span>computadores</span></div><div><b id="nOn" style="color:var(--ok)">0</b><span>online</span></div>
-      <div><b id="nOff" style="color:var(--erro)">0</b><span>offline</span></div><div><b id="nAl" style="color:var(--aviso)">0</b><span>com alerta</span></div></div>
-    <input class="busca" id="buscaSup" placeholder="Pesquisar cliente ou computador" autocomplete="off">
-    <div class="chips" id="chipsSup"></div>
-    <div id="listaSup"></div>
+    <div id="abaSit">
+      <div class="cards" id="cardsSup"></div>
+      <div class="filtro" id="filtroSup" style="display:none"></div>
+      <input class="busca" id="buscaSup" placeholder="Pesquisar cliente, computador ou CNPJ" autocomplete="off">
+      <div id="listaSup"></div>
+    </div>
+    <div id="abaMens" style="display:none"><div id="listaMens"></div></div>
   </section>
   <div class="rodape">Suporte: Paulo Roberto · <a href="https://wa.me/5595991224269" target="_blank" rel="noopener">(95) 9 9122-4269</a></div>
 </main>
 <div id="zoom"><img alt=""></div>
+<div id="modal"><div class="caixa" id="modalCaixa"></div></div>
 
 <script>
 "use strict";
@@ -502,66 +533,198 @@ async function ciclo() {
   rodando = false;
 }
 
-// ---------- painel do suporte no celular (v1.79.0): só leitura, sem senhas
+// ---------- painel do suporte no celular (v1.79.0; v1.80.8: cartões, mensalidade e código de emergência)
 const EMAIL_SUPORTE = "expertcertificadodigital@gmail.com";
-let maquinas = {}, filtroSup = "todos";
-function problemasMaq(d, agora) {
-  const p = [], al = d.alertas || {};
+const CONTATO_SUP = "Paulo Roberto · (95) 9 9122-4269";
+let maquinas = {}, filtroSup = "todos", abaSup = "sit", regrasBloq = {}, bloqueiosMaq = {};
+const digitos = (t) => String(t || "").replace(/\D/g, "");
+function docMaq(d) {      // igual ao Painel: o CNPJ/CPF digitado; senão o CNPJ da empresa no Etrade
+  const doc = digitos(d.documento); if (doc.length === 11 || doc.length === 14) return doc;
+  const c = digitos((d.alertas || {}).cnpj); return c.length === 14 ? c : "";
+}
+function fmtDoc(d) { d = digitos(d); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")
+  : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : d; }
+function slugCliente(c) { return (String(c || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60)) || "sem_nome"; }
+function hojeIso(dt) { dt = dt || new Date(); return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0"); }
+function dataBr(iso) { const [a, m, d] = String(iso || "").split("-"); return d ? `${d}/${m}/${a}` : ""; }
+function inicioHojeSemana() { const h = new Date(); h.setHours(0, 0, 0, 0); const s = new Date(h); s.setDate(h.getDate() - ((h.getDay() + 6) % 7)); return [h.getTime() / 1000, s.getTime() / 1000]; }
+
+function situacaoMaq(d, agora) {
+  const p = [], f = {}, al = d.alertas || {};
   const ts = d.ultimo_contato || 0, on = ts && agora - ts <= 3 * 60000;
+  f.on = !!on; f.off = !on;
   if (!on) p.push(["r", ts ? "offline há " + tempo(agora - ts) : "offline"]);
-  const bk = d.backup || {};
-  if (bk.existe && bk.ultimo && agora / 1000 - bk.ultimo > 26 * 3600) p.push(["r", "backup atrasado"]);
-  const f = d.fiscal || {};
-  if (f.verificado && (f.pendentes || f.contingencia || f.rejeitadas)) p.push(["a", (f.pendentes || f.contingencia || f.rejeitadas) + " nota(s) pendente(s)"]);
-  if (al.cert_validade) { const dias = Math.floor((new Date(al.cert_validade + "T00:00:00") - new Date(new Date().toDateString())) / 86400000);
-    if (dias <= 15) p.push([dias <= 0 ? "r" : "a", dias < 0 ? "certificado vencido" : "certificado vence em " + dias + " dia(s)"]); }
-  for (const s of (al.sql || [])) if (/parado|stopped/i.test(s.estado || "")) p.push(["r", "SQL parado"]);
-  const bl = al.bloqueio || {};
-  if (bl.efetivo === "bloqueado") p.push(["r", "bloqueado (mensalidade)"]); else if (bl.efetivo === "aviso") p.push(["a", "aviso de mensalidade"]);
+  const bk = d.backup || {}, [h0, s0] = inicioHojeSemana();
+  if (bk.existe) {
+    f.bkhoje = (bk.ultimo || 0) >= h0; f.bksem = (bk.ultimo || 0) >= s0;
+    if (!bk.ultimo || agora / 1000 - bk.ultimo > 26 * 3600) { f.bkatr = true; p.push(["r", bk.ultimo ? "backup atrasado" : "nenhum backup"]); }
+  }
+  const fi = d.fiscal || {};
+  if (fi.verificado && (fi.pendentes || fi.contingencia || fi.rejeitadas)) { f.notas = true; p.push(["a", (fi.pendentes || fi.contingencia || fi.rejeitadas) + " nota(s) pendente(s)"]); }
+  if (al.cert_validade && !al.cert_validade.startsWith("1900")) { const dias = Math.floor((new Date(al.cert_validade + "T00:00:00") - new Date(new Date().toDateString())) / 86400000);
+    if (dias <= 30) { f.cert = true; p.push([dias <= 7 ? "r" : "a", dias < 0 ? "certificado vencido" : "certificado vence em " + dias + " dia(s)"]); } }
+  for (const s of (al.sql || [])) if (/parado|stopped/i.test(s.estado || "")) { f.sql = true; p.push(["r", "SQL parado"]); break; }
+  const bl = al.bloqueio || {}, bq = bloqueiosMaq[d._k];
+  const regra = bq ? (Object.values(regrasBloq).find((r) => r && bq.id && r.id === bq.id) || bq) : null;
+  const efet = regra ? (regra.estado === "bloqueado" || (regra.data_bloqueio && regra.data_bloqueio <= hojeIso()) ? "bloqueado" : "aviso")
+                     : (bl.efetivo === "bloqueado" || bl.efetivo === "emergencia" ? "bloqueado" : bl.efetivo === "aviso" ? "aviso" : "");
+  if (efet) { f.bloq = true; p.push([efet === "bloqueado" ? "r" : "a", efet === "bloqueado" ? "bloqueado (mensalidade)" : "aviso de mensalidade"]); }
+  if (bl.efetivo === "emergencia") p.push(["o", "liberado por código"]);
   const sa = al.saude || {};
   for (const dk of (sa.discos || [])) if (dk.total && (dk.livre < 8 * 1024 ** 3 || dk.livre / dk.total < .1)) p.push([dk.livre / dk.total < .03 ? "r" : "a", "disco " + dk.l + " com pouco espaço"]);
   const err = (al.erros || []).filter((e) => agora / 1000 - (e.u || 0) < 86400).length;
   if (err) p.push(["a", err + " erro(s) em 24 h"]);
-  return {on, p};
+  f.alerta = p.some(([c]) => c !== "o"); f.todos = true; f.bloqEf = efet;
+  return {on, p, f};
 }
 function tempo(ms) { const m = Math.round(ms / 60000); return m < 60 ? m + " min" : m < 2880 ? Math.round(m / 60) + " h" : Math.round(m / 1440) + " dias"; }
+const CARDS = [["todos", "Computadores", "var(--texto)"], ["on", "Online", "var(--ok)"], ["off", "Offline", "var(--erro)"],
+  ["alerta", "Com alerta", "var(--aviso)"], ["bkhoje", "Backup hoje", "var(--ok)"], ["bksem", "Backup na semana", "var(--ok)"],
+  ["bkatr", "Backup atrasado", "var(--aviso)"], ["notas", "Notas pendentes", "var(--erro)"], ["sql", "SQL parado", "var(--erro)"],
+  ["cert", "Certificado vencendo", "var(--aviso)"], ["bloq", "Mensalidade", "#B4232A"]];
+
 function desenharSuporte() {
-  const agora = Date.now(), busca = $("buscaSup").value.trim().toLowerCase();
-  const grupos = {}; let nOn = 0, nOff = 0, nAl = 0, total = 0;
+  const agora = Date.now(), busca = $("buscaSup").value.trim().toLowerCase(), bDig = digitos(busca);
+  const grupos = {}, cont = {}; CARDS.forEach(([k]) => cont[k] = 0);
+  const clientesFiltro = new Set();
   for (const [k, d] of Object.entries(maquinas)) {
     if (!d || typeof d !== "object") continue;
-    total++; const r = problemasMaq(d, agora); r.on ? nOn++ : nOff++; if (r.p.length) nAl++;
-    if (filtroSup === "off" && r.on) continue;
-    if (filtroSup === "alerta" && !r.p.length) continue;
-    if (busca && !((d.cliente || "") + " " + (d.computador || "")).toLowerCase().includes(busca)) continue;
-    (grupos[d.cliente || "(sem cliente)"] = grupos[d.cliente || "(sem cliente)"] || []).push([d, r]);
+    d._k = k; const r = situacaoMaq(d, agora);
+    for (const [c] of CARDS) if (r.f[c]) cont[c]++;
+    if (!r.f[filtroSup]) continue;
+    const txt = ((d.cliente || "") + " " + (d.computador || "")).toLowerCase();
+    if (busca && !txt.includes(busca) && !(bDig.length >= 4 && docMaq(d).includes(bDig))) continue;
+    const cli = d.cliente || "(sem cliente)"; clientesFiltro.add(cli.trim().toUpperCase());
+    (grupos[cli] = grupos[cli] || []).push([d, r]);
   }
-  $("nTotal").textContent = total; $("nOn").textContent = nOn; $("nOff").textContent = nOff; $("nAl").textContent = nAl;
-  $("chipsSup").innerHTML = [["todos", "Todos"], ["alerta", "Com alerta"], ["off", "Offline"]].map(([v, t]) =>
-    `<span class="chip ${filtroSup === v ? "sel" : ""}" data-f="${v}">${t}</span>`).join("");
-  $("chipsSup").querySelectorAll(".chip").forEach((c) => c.onclick = () => { filtroSup = c.dataset.f; desenharSuporte(); });
+  $("cardsSup").innerHTML = CARDS.map(([k, t, cor]) => `<div class="card ${filtroSup === k ? "sel" : ""} ${cont[k] ? "" : "zero"}" data-f="${k}">` +
+    `<b style="color:${cor}">${cont[k]}</b><span>${t}</span></div>`).join("");
+  $("cardsSup").querySelectorAll(".card").forEach((c) => c.onclick = () => { filtroSup = filtroSup === c.dataset.f ? "todos" : c.dataset.f; desenharSuporte(); window.scrollTo({top: 0}); });
+  const nomeF = (CARDS.find(([k]) => k === filtroSup) || [])[1];
+  $("filtroSup").style.display = filtroSup === "todos" ? "none" : "flex";
+  $("filtroSup").innerHTML = filtroSup === "todos" ? "" : `<span>Mostrando: <b>${esc(nomeF)}</b> · ${clientesFiltro.size} cliente(s)</span><button>✕ Todos</button>`;
+  if (filtroSup !== "todos") $("filtroSup").querySelector("button").onclick = () => { filtroSup = "todos"; desenharSuporte(); };
   const nomes = Object.keys(grupos).sort((a, b) => a.localeCompare(b, "pt-BR"));
   $("listaSup").innerHTML = nomes.length ? nomes.map((cli) => `<div class="cartao"><div class="cli">${esc(cli)}</div>` +
-    grupos[cli].sort((a, b) => (a[0].computador || "").localeCompare(b[0].computador || "")).map(([d, r]) =>
-      `<div class="maq"><div class="ponto ${r.on ? "on" : "off"}"></div><div class="n">${esc(d.computador || "")}` +
-      `<small>v${esc(d.versao || "?")}${d.usuario ? " · " + esc(d.usuario) : ""}</small>` +
-      r.p.map(([c, t]) => `<span class="tag ${c}">${esc(t)}</span>`).join("") + `</div></div>`).join("") + `</div>`).join("")
+    grupos[cli].sort((a, b) => (a[0].computador || "").localeCompare(b[0].computador || "")).map(([d, r]) => {
+      const bk = d.backup || {};
+      const bkTxt = bk.existe && bk.ultimo ? " · backup " + data(bk.ultimo * 1000) : "";
+      return `<div class="maq"><div class="ponto ${r.on ? "on" : "off"}"></div><div class="n">${esc(d.computador || "")}` +
+        `<small>v${esc(d.versao || "?")}${bkTxt}</small>` +
+        r.p.map(([c, t]) => `<span class="tag ${c}">${esc(t)}</span>`).join("") + `</div>` +
+        (r.f.bloq ? `<button class="bt sec mini" data-cod="${esc(d._k)}">🔑 Código</button>` : "") + `</div>`;
+    }).join("") + `</div>`).join("")
     : `<div class="vazio">Nenhum computador nesta lista.</div>`;
+  $("listaSup").querySelectorAll("[data-cod]").forEach((b) => b.onclick = () => gerarCodigo(b.dataset.cod));
+  desenharMensalidade();
 }
+
+// ----- mensalidade: clientes em aviso/bloqueados (mesma regra que o Painel grava)
+function regrasAtivas() {
+  return Object.entries(regrasBloq).filter(([, r]) => r && (r.estado === "aviso" || r.estado === "bloqueado"));
+}
+function maqsDaRegra(slug, r) {
+  const ks = new Set(Object.keys(bloqueiosMaq).filter((k) => bloqueiosMaq[k] && bloqueiosMaq[k].id && bloqueiosMaq[k].id === r.id));
+  const doc = digitos(r.documento);
+  for (const [k, d] of Object.entries(maquinas)) {
+    if (!d || typeof d !== "object") continue;
+    if (doc ? docMaq(d) === doc : (!docMaq(d) && String(d.cliente || "").trim().toLowerCase() === String(r.cliente || "").trim().toLowerCase())) ks.add(k);
+  }
+  return [...ks].filter((k) => maquinas[k]).sort((a, b) => (maquinas[a].computador || "").localeCompare(maquinas[b].computador || ""));
+}
+function desenharMensalidade() {
+  const ativas = regrasAtivas().sort((a, b) => String(a[1].cliente || "").localeCompare(String(b[1].cliente || ""), "pt-BR"));
+  $("nMens").textContent = ativas.length; $("nMens").style.display = ativas.length ? "" : "none";
+  const hoje = hojeIso(), agora = Date.now();
+  $("listaMens").innerHTML = ativas.length ? ativas.map(([slug, r]) => {
+    const venceu = r.estado === "aviso" && r.data_bloqueio && r.data_bloqueio <= hoje;
+    const est = r.estado === "bloqueado" ? ["r", "BLOQUEADO"] : venceu ? ["r", "BLOQUEADO (aviso venceu)"] : ["a", "AVISO"];
+    const inf = [r.documento ? fmtDoc(r.documento) : "sem CNPJ/CPF",
+      r.estado === "aviso" && r.data_bloqueio ? (venceu ? "bloqueou em " : "bloqueia em ") + dataBr(r.data_bloqueio) : "",
+      (r.programas || []).map((x) => String(x).replace(/\.exe$/i, "")).join(", ")].filter(Boolean).join(" · ");
+    const maqs = maqsDaRegra(slug, r);
+    return `<div class="cartao mens"><div class="topo"><div class="cli">${esc(r.cliente || slug)}</div><span class="est ${est[0]}">${est[1]}</span></div>` +
+      `<div class="inf">${esc(inf)}</div>` +
+      maqs.map((k) => { const d = maquinas[k], on = d.ultimo_contato && agora - d.ultimo_contato <= 3 * 60000;
+        return `<div class="maq"><div class="ponto ${on ? "on" : "off"}"></div><div class="n">${esc(d.computador || k)}<small>${on ? "online" : "offline"}</small></div>` +
+          `<button class="bt sec mini" data-cod="${esc(k)}" data-slug="${esc(slug)}">🔑 Código</button></div>`; }).join("") +
+      `<div class="botoes"><button class="bt" data-lib="${esc(slug)}">✔ Liberar cliente</button></div><div class="msg" id="msgLib_${esc(slug)}"></div></div>`;
+  }).join("") : `<div class="vazio"><div class="grande">✔</div>Nenhum cliente em aviso ou bloqueado.</div>`;
+  $("listaMens").querySelectorAll("[data-cod]").forEach((b) => b.onclick = () => gerarCodigo(b.dataset.cod, b.dataset.slug));
+  $("listaMens").querySelectorAll("[data-lib]").forEach((b) => b.onclick = () => liberarCliente(b.dataset.lib, b));
+}
+async function liberarCliente(slug, bt) {
+  const r = regrasBloq[slug]; if (!r) return;
+  if (!confirm(`Liberar ${r.cliente || slug}?\n\nOs programas voltam a abrir em todos os computadores do cliente em até 1 minuto.`)) return;
+  const el = $("msgLib_" + slug); bt.disabled = true; mostrar(el, "aviso", "Liberando...");
+  try {
+    const maqs = maqsDaRegra(slug, r), patch = {};
+    for (const k of Object.keys(bloqueiosMaq)) if (bloqueiosMaq[k] && (bloqueiosMaq[k].id === r.id || maqs.includes(k))) patch[k] = null;
+    await db(`bloqueio_clientes/${slug}`, "DELETE");
+    if (Object.keys(patch).length) await db("bloqueios", "PATCH", patch);
+    const q = Date.now();
+    await db(`bloqueio_historico/${slug}/${q}`, "PUT", {quando: q, documento: digitos(r.documento), estado: "livre", data_bloqueio: "",
+      programas: [], por: sessao.email || "", origem: "celular"});
+    delete regrasBloq[slug]; for (const k of Object.keys(patch)) delete bloqueiosMaq[k];
+    mostrar(el, "ok", "✔ Cliente liberado. Os programas voltam a abrir em até 1 minuto.");
+    setTimeout(desenharSuporte, 1800);
+  } catch (e) { bt.disabled = false; mostrar(el, "erro", "✖ Não consegui liberar: " + traduz(e)); }
+}
+
+// ----- código de emergência: o mesmo cálculo do Painel e do agente (HMAC-SHA256 com a assinatura do computador)
+async function codigoEmergencia(segredo, maq, dia) {
+  const ch = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(segredo)), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", ch, new TextEncoder().encode(`desbloqueio|${maq}|${dia}`)));
+  const hex = [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return String(parseInt(hex.slice(0, 12), 16) % 1000000).padStart(6, "0");
+}
+function fecharModal() { $("modal").style.display = "none"; }
+$("modal").onclick = (e) => { if (e.target.id === "modal") fecharModal(); };
+async function gerarCodigo(k, slug) {
+  const d = maquinas[k] || {};
+  const cx = $("modalCaixa"); $("modal").style.display = "flex";
+  if (!d.segredo) { cx.innerHTML = `<div class="cli">${esc(d.computador || k)}</div><div class="msg erro">Este computador ainda não mandou a assinatura dele (agente antigo).</div><div class="botoes"><button class="bt sec" id="mFechar">Fechar</button></div>`;
+    $("mFechar").onclick = fecharModal; return; }
+  const dia = hojeIso(), cod = await codigoEmergencia(d.segredo, k, dia), hojeBr = dataBr(dia);
+  const texto = `Olá! Segue o código de desbloqueio do sistema para o computador *${d.computador || k}*:\n\n*${cod}*\n\n` +
+    `Digite esse código na tela de bloqueio e clique em *Liberar*.\nVale somente hoje (${hojeBr}) e libera este computador por 24 horas.\n\nSuporte: ${CONTATO_SUP}`;
+  cx.innerHTML = `<div class="cli" style="text-align:center">${esc(d.cliente || "")}</div><div class="sub">${esc(d.computador || k)}</div>` +
+    `<div class="cod">${cod.slice(0, 3)} ${cod.slice(3)}</div><div class="sub">Vale só hoje (${hojeBr}) e libera este computador por 24 h.</div>` +
+    `<div class="botoes"><button class="bt" id="mWhats">Enviar no WhatsApp</button><button class="bt sec" id="mCopiar">Copiar</button></div>` +
+    `<div class="msg" id="mMsg"></div><div class="botoes" style="margin-top:6px"><button class="bt sec" id="mFechar">Fechar</button></div>`;
+  $("mFechar").onclick = fecharModal;
+  $("mWhats").onclick = () => { window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank"); };
+  $("mCopiar").onclick = async () => { try { await navigator.clipboard.writeText(texto); mostrar($("mMsg"), "ok", "✔ Copiado — é só colar no WhatsApp."); }
+    catch (e) { mostrar($("mMsg"), "erro", "Não consegui copiar; use Enviar no WhatsApp."); } };
+  // registra quem gerou (o Painel e o celular gravam no mesmo histórico)
+  const doc = docMaq(d), q = Date.now();
+  db(`bloqueio_historico/${slug || (doc ? "doc_" + doc : slugCliente(d.cliente))}/${q}`, "PUT",
+     {quando: q, documento: doc, estado: "codigo", computador: d.computador || k, maquina: k, por: sessao.email || "", origem: "celular"}).catch(() => {});
+}
+
 let detalhesSup = {}, tDetalhes = 0;
 async function cicloSuporte() {
   try {
-    maquinas = (await db("maquinas")) || {};
+    const [m, rb, bq] = await Promise.all([db("maquinas"), db("bloqueio_clientes").catch(() => ({})), db("bloqueios").catch(() => ({}))]);
+    maquinas = m || {}; regrasBloq = rb || {}; bloqueiosMaq = bq || {};
     if (Date.now() - tDetalhes > 300000) { try { detalhesSup = (await db("detalhes")) || {}; } catch (e) {} tDetalhes = Date.now(); }
     for (const [k, det] of Object.entries(detalhesSup)) if (maquinas[k] && det && det.erros) { maquinas[k].alertas = maquinas[k].alertas || {}; maquinas[k].alertas.erros = det.erros; }
     desenharSuporte(); $("estadoSup").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-BR"); }
   catch (e) { $("estadoSup").textContent = "⚠ Sem conexão — tentando de novo..."; }
 }
+function trocarAba(a) {
+  abaSup = a;
+  document.querySelectorAll(".abas button").forEach((b) => b.classList.toggle("sel", b.dataset.aba === a));
+  $("abaSit").style.display = a === "sit" ? "" : "none"; $("abaMens").style.display = a === "mens" ? "" : "none";
+}
 async function abrirSuporte() {
   $("telaLogin").style.display = "none"; $("telaSuporte").style.display = "block"; $("btSair").style.display = "";
   $("quem").textContent = "Suporte";
-  document.querySelector("header h1").textContent = "🖥 Computadores dos clientes";
+  document.querySelector("header h1").textContent = "🖥 Clientes";
+  document.title = "Suporte — Expert";
   $("buscaSup").oninput = desenharSuporte;
+  document.querySelectorAll(".abas button").forEach((b) => b.onclick = () => trocarAba(b.dataset.aba));
+  if (location.hash === "#mensalidade") trocarAba("mens");
   await cicloSuporte();
   setInterval(cicloSuporte, 30000);
 }
