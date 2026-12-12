@@ -261,7 +261,7 @@ async function consultar() {
   desenharPedidos();
   if (chegou.length) avisar(novos.get(chegou[chegou.length - 1]));
   document.title = pedidos.size ? `(${pedidos.size}) Liberações — Expert` : "Liberações — Expert";
-  if (Date.now() - ultimoHist > 30000) { ultimoHist = Date.now(); carregarHistorico(maqs).catch(() => {}); }
+  if (!modoSuporte && Date.now() - ultimoHist > 30000) { ultimoHist = Date.now(); carregarHistorico(maqs).catch(() => {}); }
 }
 
 async function carregarHistorico(maqs) {
@@ -281,14 +281,16 @@ function desenharHistorico() {
   el.innerHTML = historico.map((x) => {
     const por = x.resultado && x.resultado.por ? ` · ${esc(x.resultado.por)}` : "";
     const cls = x.estado === "liberado" ? "liberado" : x.estado === "negado" ? "negado" : "outro";
-    return `<div class="hist"><div><b>${esc(x.acao)}</b> <span style="color:var(--rotulo)">(${esc(x.codigo)})</span><br>
+    return `<div class="hist"><div><b>${x.tipo === "protecao" ? "🔒 " : ""}${esc(x.acao)}</b> ${x.codigo && x.tipo !== "protecao" ? `<span style="color:var(--rotulo)">(${esc(x.codigo)})</span>` : ""}<br>
       <span style="color:var(--suave)">${esc(x.computador)} · ${esc(x.operador || "—")} · ${data(x.criado)}${por}</span></div>
       <div class="e ${cls}">${NOMES[x.estado] || esc(x.estado)}</div></div>`;
   }).join("");
 }
 
+let modoSuporte = false;
 function desenharPedidos() {
   const caixa = $("pedidos");
+  if (modoSuporte && !pedidos.size && !caixa.querySelector("[data-fixo]")) { caixa.innerHTML = ""; return; }
   if (!pedidos.size && !caixa.querySelector("[data-fixo]")) {
     caixa.innerHTML = `<div class="cartao vazio"><div class="grande">✅</div>Nenhum pedido aguardando.<br>
       <span style="font-size:13px">Deixe esta página aberta: quando um caixa pedir senha, ele aparece aqui.</span></div>`;
@@ -315,6 +317,19 @@ function desenharPedidos() {
 function criarCartao(k, x) {
   const el = document.createElement("div");
   el.className = "cartao ped"; el.dataset.k = k;
+  if (x.tipo === "protecao") {     // v1.80.12: área protegida do Etrade — só autorizar ou negar
+    el.innerHTML = `<span class="tempo"></span>
+      <div class="acao">🔒 ${esc(x.acao)}</div>
+      <div class="info">${esc(x.loja || x.cliente)}</div>
+      <div class="info">Computador: <b>${esc(x.computador)}</b> · Operador: <b>${esc(x.operador || "—")}</b> · ${hora(x.criado)}</div>
+      <div class="foto">carregando a foto...</div>
+      <div class="botoes"><button class="bt bl">Autorizar</button><button class="bt sec bn">Negar</button></div>
+      <div class="msg"></div>`;
+    el.querySelector(".bl").onclick = () => autorizar(k, el);
+    el.querySelector(".bn").onclick = () => negar(k, el);
+    carregarFoto(x, el.querySelector(".foto"));
+    return el;
+  }
   el.innerHTML = `<span class="tempo"></span>
     <div class="acao">${esc(x.acao)} <span style="color:var(--rotulo);font-weight:400">(${esc(x.codigo)})</span></div>
     <div class="info">${esc(x.loja || x.cliente)}</div>
@@ -376,6 +391,13 @@ async function liberar(k, el) {
   }
 }
 
+async function autorizar(k, el) {
+  if (!pedidos.get(k)) return;
+  el.querySelector(".bl").disabled = true;
+  try { await responder(k, {autorizar: true}); mostrar(el.querySelector(".msg"), "aviso", "⏳ Autorizado. Aguardando o computador..."); acompanhar(k, el); }
+  catch (e) { el.querySelector(".bl").disabled = false; mostrar(el.querySelector(".msg"), "erro", "✖ Não consegui enviar: " + (e.permissao ? "sem permissão para esta loja." : e.message)); }
+}
+
 async function negar(k, el) {
   const motivo = prompt("Negar este pedido?\n\nMotivo (opcional — aparece na tela do caixa):", "");
   if (motivo === null) return;   // Cancelar
@@ -393,7 +415,7 @@ async function acompanhar(k, el) {
     let p; try { p = await db(`liberacoes/${x.maq}/${x.ped}`); } catch (e) { continue; }
     if (!p) return;
     const r = p.resultado || {};
-    if (p.estado === "liberado") { mostrar(el.querySelector(".msg"), "ok", "✔ Liberado no caixa."); fim(k, el); return; }
+    if (p.estado === "liberado") { mostrar(el.querySelector(".msg"), "ok", x.tipo === "protecao" || (pedidos.get(k) || {}).tipo === "protecao" ? "✔ Autorizado no computador." : "✔ Liberado no caixa."); fim(k, el); return; }
     if (p.estado === "negado") { mostrar(el.querySelector(".msg"), "erro", "Pedido negado. O caixa recebeu o aviso na tela."); fim(k, el); return; }
     if (p.estado && p.estado !== "aguardando") { mostrar(el.querySelector(".msg"), "aviso", NOMES[p.estado] || p.estado); fim(k, el); return; }
     if (r && r.ok === false && (r.quando || 0) >= env.quando - 2000) {
@@ -431,7 +453,7 @@ function avisar(x) {
   bip();
   try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
   if (document.hidden && !pushLigado && "Notification" in window && Notification.permission === "granted") {
-    try { new Notification("Pedido de senha — " + (x.computador || "caixa"), {body: `${x.acao} (${x.codigo}) · ${x.operador || ""}`, tag: x.ped}); } catch (e) {}
+    try { new Notification((x.tipo === "protecao" ? "🔒 Autorização — " : "Pedido de senha — ") + (x.computador || "caixa"), {body: `${x.acao}${x.codigo && x.tipo !== "protecao" ? " (" + x.codigo + ")" : ""} · ${x.operador || ""}`, tag: x.ped}); } catch (e) {}
   }
 }
 
@@ -725,8 +747,18 @@ async function abrirSuporte() {
   $("buscaSup").oninput = desenharSuporte;
   document.querySelectorAll(".abas button").forEach((b) => b.onclick = () => trocarAba(b.dataset.aba));
   if (location.hash === "#mensalidade") trocarAba("mens");
+  // v1.80.12: pedidos de liberação (senha do caixa e áreas protegidas do Etrade) aparecem no topo, para o suporte
+  modoSuporte = true; gerente = {nome: "Suporte", maquinas: {}};
+  $("telaSuporte").insertBefore($("pedidos"), $("telaSuporte").firstChild);
   await cicloSuporte();
   setInterval(cicloSuporte, 30000);
+  const cicloPedidosSup = async () => {
+    const agora = Date.now(), m = {};
+    for (const [k, d] of Object.entries(maquinas)) if (d && d.ultimo_contato && agora - d.ultimo_contato < 10 * 60000) m[k] = true;
+    gerente.maquinas = m;
+    try { await consultar(); } catch (e) {}
+  };
+  cicloPedidosSup(); setInterval(cicloPedidosSup, 4000);
 }
 
 async function abrirPedidos() {
