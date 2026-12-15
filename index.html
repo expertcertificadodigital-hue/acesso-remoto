@@ -126,6 +126,7 @@
   .fl > div { flex:1; word-break:break-word; } .fl small { display:block; color:var(--suave); font-size:12px; }
   .fl.lk { cursor:pointer; color:var(--azul); }
   a.bt { text-decoration:none; text-align:center; display:inline-block; }
+  select { width:100%; font:inherit; font-size:16px; padding:11px 12px; border:1px solid #C9D0DA; border-radius:8px; background:#fff; color:var(--texto); }
   textarea { width:100%; font:inherit; font-size:16px; padding:10px 12px; border:1px solid #C9D0DA; border-radius:8px; resize:vertical; }
   .listaMarca { max-height:190px; overflow-y:auto; border:1px solid var(--borda); border-radius:8px; margin-top:6px; padding:2px 8px; }
   .marca { display:flex; gap:8px; align-items:center; color:var(--texto); font-size:14px; margin:0; padding:7px 0; border-bottom:1px solid var(--borda); }
@@ -831,13 +832,15 @@ function clientesDoContador(cod) { return Object.entries(CAD.cli).filter(([, c])
 function montarCadastro(el) {
   el.innerHTML = `
     <div class="chips" id="cadModo"><span class="chip sel" data-m="cli">Clientes</span><span class="chip" data-m="cont">Contadores</span>
-      <span class="chip" id="cadAtual" style="margin-left:auto">🔄 Atualizar</span></div>
+      <span class="chip" data-m="atr" id="cadChipAtr" style="display:none">💰 Atrasados</span>
+      <span class="chip" id="cadAtual" style="margin-left:auto" title="Atualizar">🔄</span></div>
     <input class="busca" id="cadBusca" placeholder="Pesquisar nome, fantasia, CNPJ, contador ou e-mail" autocomplete="off">
     <div class="estado" id="cadEstado">Carregando…</div>
     <div id="cadLista"></div>`;
   el.querySelectorAll("#cadModo [data-m]").forEach((b) => b.onclick = () => { CAD.modo = b.dataset.m;
     el.querySelectorAll("#cadModo [data-m]").forEach((x) => x.classList.toggle("sel", x === b)); desenharCadastro(); });
   $("cadAtual").onclick = () => carregarCadastro();
+  if (podeCad("financeiro_ver")) $("cadChipAtr").style.display = "";
   $("cadBusca").oninput = desenharCadastro;
   CAD.montado = true;
 }
@@ -861,8 +864,9 @@ function desenharCadastro() {
   const q = semAcento($("cadBusca").value.trim()), qd = digitos(q);
   const casa = (...t) => !q || t.some((x) => semAcento(x).includes(q)) || (qd.length >= 3 && t.some((x) => digitos(x).includes(qd)));
   let html = "", n = 0;
-  if (CAD.modo === "cli") {
-    const lista = Object.entries(CAD.cli).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
+  if (CAD.modo === "cli" || CAD.modo === "atr") {
+    let lista = Object.entries(CAD.cli).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
+    if (CAD.modo === "atr") lista = lista.filter(([d]) => sitFin(d).vencidos > 0).sort((a, b) => sitFin(b[0]).atraso - sitFin(a[0]).atraso);
     for (const [doc, c] of lista) {
       const conts = contadoresDe(c).map(nomeContador);
       if (!casa(c.nome, c.fantasia, doc, conts.join(" "), (c.xml_emails || []).join(" "), c.cidade)) continue;
@@ -870,7 +874,7 @@ function desenharCadastro() {
       html += `<div class="cartao cadItem" data-doc="${esc(doc)}"><div class="cli">${esc(c.nome)}</div>
         <div class="inf">${c.fantasia ? esc(c.fantasia) + " · " : ""}${esc(fmtDoc(doc))}</div>
         <div class="inf">${conts.length ? "🧾 " + conts.map(esc).join(" + ") : '<span class="tag a">sem contador</span>'}
-        ${c.inativo ? '<span class="tag r">inativo</span>' : ""}${c.bloqueado ? '<span class="tag r">bloqueado</span>' : ""}</div></div>`;
+        ${c.inativo ? '<span class="tag r">inativo</span>' : ""}${c.bloqueado ? '<span class="tag r">bloqueado</span>' : ""}${tagFin(doc)}</div></div>`;
     }
   } else {
     const lista = Object.entries(CAD.cont).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
@@ -910,6 +914,32 @@ function ligarCopiar() {
   });
 }
 
+// ---- mensalidade (v1.80.67): valor/vencimento/forma + situação calculada pelos boletos no Gestor Expert
+function sitFin(doc) { const s = (CAD.fin[doc] || {}).sit || {}; return {vencidos: s.vencidos || 0, atraso: s.atraso || 0}; }
+function tagFin(doc) {
+  if (!podeCad("financeiro_ver")) return "";
+  const s = (CAD.fin[doc] || {}).sit; if (!s) return "";
+  return s.vencidos ? `<span class="tag r">💰 atrasada ${s.atraso} dia${s.atraso === 1 ? "" : "s"}</span>` : "";
+}
+const dataCurta = (iso) => iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "";
+function fichaFin(fin) {
+  if (!(fin.mensalidade || fin.dia_venc || fin.forma_pag || fin.sit)) return '<div class="fl"><div style="color:var(--suave)">Não informado</div></div>';
+  const s = fin.sit;
+  let sit = "";
+  if (s) {
+    sit = s.vencidos ? `<span class="tag r">Atrasada há ${s.atraso} dia${s.atraso === 1 ? "" : "s"} · ${s.vencidos} boleto${s.vencidos === 1 ? "" : "s"} · R$ ${esc(s.valor_vencido || "")}</span>`
+      : '<span class="tag o">Em dia</span>';
+  }
+  return (sit ? `<div class="fl"><span>Situação</span><div>${sit}</div></div>` : "")
+    + linhaFicha("Valor", fin.mensalidade && "R$ " + fin.mensalidade) + linhaFicha("Vencimento", fin.dia_venc && "todo dia " + fin.dia_venc)
+    + linhaFicha("Forma", fin.forma_pag)
+    + (s ? linhaFicha("Próximo", s.proximo && dataCurta(s.proximo) + (s.valor_proximo ? " · R$ " + s.valor_proximo : ""))
+         + linhaFicha("Último pago", dataCurta(s.ultimo_pago)) + linhaFicha("Boletos até", s.ate && s.ate.slice(5, 7) + "/" + s.ate.slice(0, 4)) : "")
+    + linhaFicha("Obs.", fin.obs_fin)
+    + (s ? `<div class="inf" style="margin-top:6px">Pelos boletos do Gestor Expert (pagos marcados na tela Mensalidades; controle desde ${esc(dataCurta(s.desde))}).</div>` : "");
+}
+const FORMAS = ["Boleto", "PIX", "Transferência", "Dinheiro", "Cartão", "Outro"];
+
 function abrirCliente(doc) {
   const c = CAD.cli[doc]; if (!c) return;
   const fin = CAD.fin[doc] || {};
@@ -930,9 +960,7 @@ function abrirCliente(doc) {
   const xs = c.xml_emails || [];
   h += '<div class="titulo">E-mails que recebem o XML</div>' + (xs.length ? xs.map((e) => `<div class="fl"><div>${esc(e)}${btCopiar(e)}</div></div>`).join("")
     : '<div class="fl"><div style="color:var(--suave)">Nenhum</div></div>');
-  if (podeCad("financeiro_ver")) h += '<div class="titulo">Mensalidade</div>' + (fin.mensalidade || fin.dia_venc || fin.forma_pag
-    ? linhaFicha("Valor", fin.mensalidade) + linhaFicha("Vencimento", fin.dia_venc && "dia " + fin.dia_venc) + linhaFicha("Forma", fin.forma_pag) + linhaFicha("Obs.", fin.obs_fin)
-    : '<div class="fl"><div style="color:var(--suave)">Não informado</div></div>');
+  if (podeCad("financeiro_ver")) h += '<div class="titulo">Mensalidade</div>' + fichaFin(fin);
   if (podeCad("clientes_editar")) h += `<div class="botoes"><button class="bt" id="btEditCli">✏️ Editar</button></div>`;
   abrirFicha(h); ligarCopiar();
   $("modalCaixa").querySelectorAll(".lk").forEach((d) => d.onclick = () => abrirContador(d.dataset.cont));
@@ -995,7 +1023,9 @@ function editarCliente(doc) {
     + campo("edObs", "Observação", c.obs, "area");
   if (podeCad("financeiro_editar")) h += '<div class="titulo">Mensalidade</div>'
     + `<div class="linha"><div>${campo("edMens", "Valor", fin.mensalidade, "decimal")}</div><div>${campo("edDia", "Dia do vencimento", fin.dia_venc, "numeric")}</div></div>`
-    + campo("edForma", "Forma de pagamento", fin.forma_pag);
+    + `<label for="edForma">Forma de pagamento</label><select id="edForma"><option value=""></option>${[...new Set([...FORMAS, fin.forma_pag].filter(Boolean))]
+        .map((f) => `<option ${f === fin.forma_pag ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>`
+    + `<div class="inf" style="margin-top:6px">O que você salvar aqui não é trocado pelos boletos.</div>`;
   h += `<div class="botoes"><button class="bt" id="edSalvar">Salvar</button><button class="bt sec" id="edCancelar">Cancelar</button></div>`;
   abrirFicha(h);
   const ordenar = () => { const box = $("edConts"); [...box.children].sort((a, b) => (b.querySelector("input").checked - a.querySelector("input").checked)
@@ -1018,8 +1048,11 @@ function editarCliente(doc) {
       contadores: marc.length ? Object.fromEntries(marc.map((k) => [k, true])) : null};
     const [patch, mud] = diferencas(c, novo);
     let patchFin = {}, mudFin = [];
-    if (podeCad("financeiro_editar")) [patchFin, mudFin] = diferencas(fin, {mensalidade: vazio($("edMens").value.trim()),
-      dia_venc: vazio(digitos($("edDia").value)), forma_pag: vazio($("edForma").value.trim())});
+    if (podeCad("financeiro_editar")) {
+      [patchFin, mudFin] = diferencas(fin, {mensalidade: vazio($("edMens").value.trim()),
+        dia_venc: vazio(digitos($("edDia").value)), forma_pag: vazio($("edForma").value.trim())});
+      if (mudFin.length) patchFin.fonte_fin = "manual";      // os boletos não trocam mais o que foi digitado
+    }
     if (!mud.length && !mudFin.length) { abrirCliente(doc); return; }
     $("edSalvar").disabled = true; mostrar($("fichaMsg"), "aviso", "Salvando…");
     try {
