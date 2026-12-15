@@ -85,6 +85,9 @@
   .tag { display:inline-block; font-size:11px; font-weight:600; border-radius:10px; padding:1px 7px; margin:3px 4px 0 0; }
   .tag.r { background:#FDECEB; color:var(--erro); } .tag.a { background:var(--avisof); color:var(--aviso); }
   .tag.o { background:#EAF7F1; color:var(--ok); }
+  /* v1.80.56: resumo do dia (o Painel do PC publica; o celular pode pedir um novo) */
+  .resInfo { font-size:14px; } .resInfo small { display:block; color:var(--suave); font-size:12px; margin-top:2px; }
+  .resTexto { font-size:14px; line-height:1.45; white-space:pre-wrap; word-break:break-word; }
   /* v1.80.8: abas, cartões, mensalidade e código de emergência */
   .abas { display:flex; gap:6px; background:#E6EAF0; padding:4px; border-radius:12px; margin-bottom:12px; }
   .abas button { flex:1; border:0; background:none; font:inherit; font-weight:600; font-size:14px; color:var(--suave);
@@ -151,7 +154,7 @@
   </section>
   <!-- PAINEL DO SUPORTE (só aparece para o login do suporte) -->
   <section id="telaSuporte" style="display:none">
-    <div class="abas"><button data-aba="sit" class="sel">Situação</button><button data-aba="mens">Mensalidade<span class="n" id="nMens" style="display:none"></span></button></div>
+    <div class="abas"><button data-aba="sit" class="sel">Situação</button><button data-aba="mens">Mensalidade<span class="n" id="nMens" style="display:none"></span></button><button data-aba="res">📋 Resumo</button></div>
     <div class="estado" id="estadoSup"></div>
     <div id="abaSit">
       <div class="cards" id="cardsSup"></div>
@@ -160,6 +163,15 @@
       <div id="listaSup"></div>
     </div>
     <div id="abaMens" style="display:none"><div id="listaMens"></div></div>
+    <div id="abaRes" style="display:none">
+      <div class="cartao">
+        <div class="resInfo" id="resInfo">Carregando…</div>
+        <div class="botoes" style="margin-top:8px"><button class="bt" id="resAtualizar">🔄 Atualizar agora</button>
+          <button class="bt sec" id="resCopiar">Copiar</button><button class="bt sec" id="resWhats">WhatsApp</button></div>
+        <div class="msg" id="resMsg"></div>
+      </div>
+      <div class="cartao resTexto" id="resTexto"></div>
+    </div>
   </section>
   <div class="rodape">Suporte: Paulo Roberto · <a href="https://wa.me/5595991224269" target="_blank" rel="noopener">(95) 9 9122-4269</a></div>
 </main>
@@ -477,6 +489,7 @@ async function gravarInscricao(sub) {
   const j = sub.toJSON();
   const id = await idInscricao(j.endpoint);
   const dados = {endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, aparelho: nomeAparelho(), quando: Date.now()};
+  if (modoSuporte) { await db(`push_suporte/${id}`, "PUT", dados); return; }   // v1.80.58: aviso do Resumo do dia
   await db(`gerentes/${sessao.uid}/push/${id}`, "PUT", dados);
   await Promise.all(Object.keys((gerente && gerente.maquinas) || {}).map((maq) => db(`push/${maq}/${id}`, "PUT", dados).catch(() => {})));
 }
@@ -506,11 +519,13 @@ async function verificarNotificacoes() {
     if (sub && Notification.permission === "granted") {
       await gravarInscricao(sub);   // renova (pega caixas novos)
       pushLigado = true;
-      cartaoNotif("ok", "<b>✔ Avisos ligados neste aparelho</b><span>Mesmo com a página fechada, o celular avisa quando um caixa pedir senha.</span>");
+      cartaoNotif("ok", modoSuporte ? "<b>✔ Avisos ligados neste aparelho</b><span>O celular avisa no horário do Resumo do dia (07:30), mesmo com a página fechada.</span>"
+        : "<b>✔ Avisos ligados neste aparelho</b><span>Mesmo com a página fechada, o celular avisa quando um caixa pedir senha.</span>");
       return;
     }
   } catch (e) { /* segue para o botão */ }
-  cartaoNotif("", "<b>🔔 Receber avisos como no WhatsApp</b><span>O celular avisa quando um caixa pedir senha, mesmo com a página fechada.</span>", "Ativar");
+  cartaoNotif("", modoSuporte ? "<b>🔔 Avisar quando o Resumo do dia ficar pronto</b><span>Às 07:30 o celular mostra uma notificação; tocando nela, abre o resumo.</span>"
+    : "<b>🔔 Receber avisos como no WhatsApp</b><span>O celular avisa quando um caixa pedir senha, mesmo com a página fechada.</span>", "Ativar");
 }
 async function ativarNotificacoes() {
   $("btNotif").disabled = true;
@@ -536,6 +551,7 @@ async function desligarNotificacoes() {
     const sub = reg && await reg.pushManager.getSubscription();
     if (!sub) return;
     const id = await idInscricao(sub.endpoint);
+    if (modoSuporte) await db(`push_suporte/${id}`, "DELETE").catch(() => {});
     await db(`gerentes/${sessao.uid}/push/${id}`, "DELETE").catch(() => {});
     await Promise.all(Object.keys((gerente && gerente.maquinas) || {}).map((maq) => db(`push/${maq}/${id}`, "DELETE").catch(() => {})));
     await sub.unsubscribe();
@@ -738,6 +754,46 @@ function trocarAba(a) {
   abaSup = a;
   document.querySelectorAll(".abas button").forEach((b) => b.classList.toggle("sel", b.dataset.aba === a));
   $("abaSit").style.display = a === "sit" ? "" : "none"; $("abaMens").style.display = a === "mens" ? "" : "none";
+  $("abaRes").style.display = a === "res" ? "" : "none";
+  if (a === "res") carregarResumo();
+}
+
+// ---------- resumo do dia (v1.80.56): o Painel do PC publica em resumo_suporte (às 07:30 e a cada 30 min);
+// "Atualizar agora" grava resumo_pedido e o Painel (se estiver aberto) responde em até ~1 min.
+let resumoAtual = null, pedindoResumo = false;
+function quandoTxt(ms) {
+  if (!ms) return "";
+  const m = Math.round((Date.now() - ms) / 60000);
+  return new Date(ms).toLocaleString("pt-BR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) +
+    (m < 1 ? " (agora)" : m < 60 ? ` (há ${m} min)` : m < 2880 ? ` (há ${Math.round(m / 60)} h)` : ` (há ${Math.round(m / 1440)} dias)`);
+}
+function desenharResumo(r) {
+  resumoAtual = r;
+  if (!r || !r.texto) { $("resInfo").innerHTML = "<b>Ainda não há resumo publicado.</b><small>Abra o Painel no seu computador (versão 1.80.56 ou mais nova) ou toque em Atualizar agora.</small>"; $("resTexto").innerHTML = ""; return; }
+  const velho = r.gerado && Date.now() - r.gerado > 90 * 60000;
+  $("resInfo").innerHTML = `<b>${esc(r.assunto || "Resumo do dia")}</b><small>Gerado em ${esc(quandoTxt(r.gerado))}` +
+    (velho ? " — o Painel do computador pode estar fechado" : "") + `</small>`;
+  $("resTexto").innerHTML = esc(r.texto).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
+}
+async function carregarResumo() {
+  try { desenharResumo(await db("resumo_suporte")); }
+  catch (e) { $("resInfo").innerHTML = "<b>Não consegui ler o resumo.</b><small>Se acabou de atualizar, publique as regras novas do Firebase.</small>"; }
+}
+async function pedirResumo() {
+  if (pedindoResumo) return;
+  pedindoResumo = true; $("resAtualizar").disabled = true;
+  const t = Date.now();
+  try {
+    await db("resumo_pedido", "PUT", {ts: t, por: "celular"});
+    for (let i = 0; i < 30; i++) {                       // até ~2 min
+      mostrar($("resMsg"), "", `Pedindo ao Painel do computador… (${(i + 1) * 4} s)`);
+      await new Promise((ok) => setTimeout(ok, 4000));
+      const r = await db("resumo_suporte").catch(() => null);
+      if (r && (r.pedido || 0) >= t) { desenharResumo(r); mostrar($("resMsg"), "ok", "✔ Resumo atualizado agora."); return; }
+    }
+    mostrar($("resMsg"), "erro", "O Painel não respondeu — ele está aberto no computador? Mostrando o último resumo.");
+  } catch (e) { mostrar($("resMsg"), "erro", "Não consegui pedir (confira a internet ou as regras do Firebase)."); }
+  finally { pedindoResumo = false; $("resAtualizar").disabled = false; }
 }
 async function abrirSuporte() {
   $("telaLogin").style.display = "none"; $("telaSuporte").style.display = "block"; $("btSair").style.display = "";
@@ -746,10 +802,17 @@ async function abrirSuporte() {
   document.title = "Suporte — Expert";
   $("buscaSup").oninput = desenharSuporte;
   document.querySelectorAll(".abas button").forEach((b) => b.onclick = () => trocarAba(b.dataset.aba));
+  $("resAtualizar").onclick = pedirResumo;
+  $("resCopiar").onclick = async () => { if (!resumoAtual) return; try { await navigator.clipboard.writeText(resumoAtual.texto); mostrar($("resMsg"), "ok", "✔ Copiado."); } catch (e) { mostrar($("resMsg"), "erro", "Não consegui copiar."); } };
+  $("resWhats").onclick = () => { if (resumoAtual) window.open("https://wa.me/?text=" + encodeURIComponent(resumoAtual.texto), "_blank"); };
   if (location.hash === "#mensalidade") trocarAba("mens");
+  if (location.hash === "#resumo") trocarAba("res");
   // v1.80.12: pedidos de liberação (senha do caixa e áreas protegidas do Etrade) aparecem no topo, para o suporte
   modoSuporte = true; gerente = {nome: "Suporte", maquinas: {}};
   $("telaSuporte").insertBefore($("pedidos"), $("telaSuporte").firstChild);
+  $("telaSuporte").insertBefore($("cartaoNotif"), $("telaSuporte").firstChild);   // v1.80.58: avisos do Resumo do dia
+  verificarNotificacoes();
+  window.addEventListener("hashchange", () => { if (location.hash === "#resumo") trocarAba("res"); });
   await cicloSuporte();
   setInterval(cicloSuporte, 30000);
   const cicloPedidosSup = async () => {
