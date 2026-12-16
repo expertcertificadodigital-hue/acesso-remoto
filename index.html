@@ -120,6 +120,15 @@
   .cadItem { cursor:pointer; padding:12px 14px; margin-bottom:8px; -webkit-tap-highlight-color:transparent; }
   .cadItem .cli { margin-bottom:2px; }
   #modal .caixa.ficha { max-height:90vh; overflow-y:auto; padding-top:16px; }
+  /* v1.80.70: no computador a ficha abre larga e centralizada, com os dados em duas colunas */
+  @media (min-width:900px) {
+    #modal { align-items:center; }
+    #modal .caixa { border-radius:16px; }
+    #modal .caixa.ficha { max-width:min(1100px, 92vw); max-height:88vh; padding:20px 30px 26px; }
+    #modal .caixa.ficha.form { max-width:760px; }
+    .fichaGrade { display:grid; grid-template-columns:1fr 1fr; gap:0 36px; align-items:start; }
+    .fichaGrade > section { min-width:0; }
+  }
   .topoFicha { display:flex; gap:10px; justify-content:space-between; align-items:flex-start; }
   .fl { display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--borda); font-size:14px; }
   .fl > span { width:92px; flex:none; color:var(--suave); font-size:13px; }
@@ -736,7 +745,7 @@ async function codigoEmergencia(segredo, maq, dia) {
   const hex = [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
   return String(parseInt(hex.slice(0, 12), 16) % 1000000).padStart(6, "0");
 }
-function fecharModal() { $("modal").style.display = "none"; }
+function fecharModal() { $("modal").style.display = "none"; $("modalCaixa").classList.remove("ficha", "form"); }
 $("modal").onclick = (e) => { if (e.target.id === "modal") fecharModal(); };
 async function gerarCodigo(k, slug) {
   const d = maquinas[k] || {};
@@ -898,6 +907,19 @@ function desenharCadastro() {
 function abrirFicha(html) {
   const cx = $("modalCaixa"); $("modal").style.display = "flex";
   cx.classList.add("ficha"); cx.innerHTML = html + '<div class="msg" id="fichaMsg"></div>'; cx.scrollTop = 0;
+  const form = !!cx.querySelector("input,textarea,select");
+  cx.classList.toggle("form", form);
+  if (!form && matchMedia("(min-width:900px)").matches) {     // v1.80.70: computador -> seções em duas colunas
+    const grade = document.createElement("div"); grade.className = "fichaGrade";
+    let sec = null;
+    for (const n of [...cx.children]) {
+      if (n.classList.contains("titulo")) {
+        if (!grade.parentNode) cx.insertBefore(grade, n);
+        sec = document.createElement("section"); grade.appendChild(sec);
+      }
+      if (sec && !n.classList.contains("botoes") && n.id !== "fichaMsg") sec.appendChild(n);
+    }
+  }
 }
 function linhaFicha(rot, valor, extra) {
   if (!valor && !extra) return "";
