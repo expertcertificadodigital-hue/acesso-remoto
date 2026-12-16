@@ -833,7 +833,8 @@ function montarCadastro(el) {
   el.innerHTML = `
     <div class="chips" id="cadModo"><span class="chip sel" data-m="cli">Clientes</span><span class="chip" data-m="cont">Contadores</span>
       <span class="chip" data-m="atr" id="cadChipAtr" style="display:none">💰 Atrasados</span>
-      <span class="chip" id="cadAtual" style="margin-left:auto" title="Atualizar">🔄</span></div>
+      <span class="chip" id="cadNovo" style="margin-left:auto;display:none;background:var(--azul);color:#fff;border-color:var(--azul)">+ Novo</span>
+      <span class="chip" id="cadAtual" title="Atualizar">🔄</span></div>
     <input class="busca" id="cadBusca" placeholder="Pesquisar nome, fantasia, CNPJ, contador ou e-mail" autocomplete="off">
     <div class="estado" id="cadEstado">Carregando…</div>
     <div id="cadLista"></div>`;
@@ -841,6 +842,8 @@ function montarCadastro(el) {
     el.querySelectorAll("#cadModo [data-m]").forEach((x) => x.classList.toggle("sel", x === b)); desenharCadastro(); });
   $("cadAtual").onclick = () => carregarCadastro();
   if (podeCad("financeiro_ver")) $("cadChipAtr").style.display = "";
+  if (podeCad("clientes_editar")) { $("cadNovo").style.display = ""; $("cadNovo").onclick = () => novoCliente(); }
+  else $("cadAtual").style.marginLeft = "auto";
   $("cadBusca").oninput = desenharCadastro;
   CAD.montado = true;
 }
@@ -1098,6 +1101,104 @@ function editarContador(cod) {
       mostrar($("fichaMsg"), "erro", e.permissao ? "Sem permissão para alterar (confira o seu acesso com o suporte)." : "Não consegui salvar (confira a internet).");
     }
   };
+}
+
+// ---- cliente novo (v1.80.69): CPF/CNPJ conferido, busca dos dados na Receita (BrasilAPI) e grava em gestor/clientes
+function cpfValido(c) {
+  if (!/^\d{11}$/.test(c) || /^(\d)\1+$/.test(c)) return false;
+  for (const t of [9, 10]) { let s = 0; for (let i = 0; i < t; i++) s += +c[i] * (t + 1 - i); if ((s * 10 % 11) % 10 !== +c[t]) return false; }
+  return true;
+}
+function cnpjValido(c) {
+  if (!/^\d{14}$/.test(c) || /^(\d)\1+$/.test(c)) return false;
+  const dv = (n) => { const p = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const s = p.reduce((a, x, i) => a + x * +c[i], 0) % 11; return s < 2 ? 0 : 11 - s; };
+  return dv(12) === +c[12] && dv(13) === +c[13];
+}
+function novoCliente() {
+  const conts = Object.entries(CAD.cont).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
+  const h = `<div class="topoFicha"><div><div class="cli" style="font-size:17px">Novo cliente</div><div class="inf">Comece pelo CNPJ ou CPF</div></div>
+      <button class="bt mini sec" id="nvFechar">✕</button></div>
+    <label for="nvDoc">CNPJ ou CPF</label>
+    <div class="linha"><div><input id="nvDoc" inputmode="numeric" autocomplete="off" placeholder="só os números"></div>
+      <div style="flex:0 0 auto"><button class="bt sec" id="nvBuscar" style="margin-top:0">🔎 Buscar CNPJ</button></div></div>
+    <div class="inf" id="nvDocMsg"></div>`
+    + campo("edNome", "Razão social / nome", "") + campo("edFant", "Fantasia", "")
+    + `<div class="linha"><div>${campo("edWhats", "WhatsApp", "", "tel")}</div><div>${campo("edTel", "Telefone", "", "tel")}</div></div>`
+    + campo("edEmail", "E-mail do cliente", "", "email") + campo("edContato", "Contato", "")
+    + `<div class="linha"><div style="flex:3">${campo("edEnd", "Endereço", "")}</div><div>${campo("edNum", "Número", "")}</div></div>`
+    + `<div class="linha"><div>${campo("edBairro", "Bairro", "")}</div><div>${campo("edCidade", "Cidade", "")}</div></div>`
+    + `<div class="linha"><div>${campo("edUf", "UF", "")}</div><div>${campo("edCep", "CEP", "", "numeric")}</div></div>`
+    + campo("edXml", "E-mails que recebem o XML (um por linha)", "", "area")
+    + `<label>Contadores</label><input id="edBuscaCont" placeholder="Procurar contador" autocomplete="off">
+       <div class="listaMarca" id="edConts">${conts.map(([k, x]) => `<label class="marca" data-n="${esc(semAcento(x.nome))}"><input type="checkbox" value="${esc(k)}"> ${esc(x.nome)}</label>`).join("")}</div>`
+    + campo("edObs", "Observação", "", "area")
+    + `<div class="botoes"><button class="bt" id="edSalvar">Cadastrar</button><button class="bt sec" id="edCancelar">Cancelar</button></div>`;
+  abrirFicha(h);
+  $("nvFechar").onclick = $("edCancelar").onclick = () => fecharModal();
+  $("edBuscaCont").oninput = () => { const q = semAcento($("edBuscaCont").value); $("edConts").querySelectorAll(".marca").forEach((l) =>
+    l.style.display = !q || l.dataset.n.includes(q) || l.querySelector("input").checked ? "" : "none"); };
+  const conferir = () => {
+    const d = digitos($("nvDoc").value), m = $("nvDocMsg");
+    $("nvBuscar").style.display = d.length === 11 ? "none" : "";
+    if (d.length !== 11 && d.length !== 14) { m.textContent = d ? `${d.length} números (CPF tem 11, CNPJ tem 14)` : ""; m.style.color = ""; return null; }
+    if (!(d.length === 14 ? cnpjValido(d) : cpfValido(d))) { m.textContent = (d.length === 14 ? "CNPJ" : "CPF") + " inválido: confira os números."; m.style.color = "var(--erro)"; return null; }
+    if (CAD.cli[d]) { m.innerHTML = `Já cadastrado: <b>${esc(CAD.cli[d].nome)}</b> <button class="link" id="nvAbrir">abrir ficha</button>`; m.style.color = "var(--erro)";
+      $("nvAbrir").onclick = () => abrirCliente(d); return null; }
+    m.textContent = (d.length === 14 ? "CNPJ " : "CPF ") + fmtDoc(d) + " ✔"; m.style.color = "var(--ok)";
+    return d;
+  };
+  $("nvDoc").oninput = conferir;
+  $("nvBuscar").onclick = async () => {
+    const d = conferir(); if (!d || d.length !== 14) return;
+    const m = $("nvDocMsg"); m.textContent = "Buscando na Receita…"; m.style.color = "";
+    try {
+      const r = await fetch("https://brasilapi.com.br/api/cnpj/v1/" + d);
+      if (r.status === 404) throw new Error("CNPJ não encontrado na Receita");
+      if (!r.ok) throw new Error("serviço indisponível (" + r.status + ")");
+      const j = await r.json();
+      const pôr = (id, v) => { if (v && !$(id).value.trim()) $(id).value = String(v).trim(); };
+      pôr("edNome", j.razao_social); pôr("edFant", j.nome_fantasia);
+      pôr("edEnd", [j.descricao_tipo_de_logradouro, j.logradouro].filter(Boolean).join(" ")); pôr("edNum", j.numero);
+      pôr("edBairro", j.bairro); pôr("edCidade", j.municipio); pôr("edUf", j.uf); pôr("edCep", digitos(j.cep));
+      pôr("edTel", j.ddd_telefone_1); pôr("edEmail", (j.email || "").toLowerCase());
+      const sit = j.descricao_situacao_cadastral || "";
+      m.textContent = "✔ Dados da Receita preenchidos" + (sit && sit !== "ATIVA" ? ` — atenção: situação ${sit}` : "") + ". Confira antes de cadastrar.";
+      m.style.color = sit && sit !== "ATIVA" ? "var(--erro)" : "var(--ok)";
+    } catch (e) {
+      m.textContent = "Não consegui buscar na Receita (" + (e.message || "sem internet") + "). Preencha à mão."; m.style.color = "var(--erro)";
+    }
+  };
+  $("edSalvar").onclick = async () => {
+    const doc = conferir();
+    if (!doc) { mostrar($("fichaMsg"), "erro", "Informe um CNPJ ou CPF válido que ainda não esteja cadastrado."); return; }
+    const nome = $("edNome").value.trim().replace(/\s+/g, " ");
+    if (!nome) { mostrar($("fichaMsg"), "erro", "Informe a razão social / nome."); return; }
+    const ruins = emailsInvalidos($("edXml").value);
+    if (ruins.length) { mostrar($("fichaMsg"), "erro", "E-mail do XML inválido: " + ruins.join(", ")); return; }
+    const xs = listaEmails($("edXml").value), marc = [...$("edConts").querySelectorAll("input:checked")].map((i) => i.value);
+    const v = (id) => $(id).value.trim() || null;
+    const novo = {nome, fantasia: v("edFant"), pessoa: doc.length === 14 ? "Jurídica" : "Física", tipo: "Cliente",
+      whatsapp: digitos($("edWhats").value) || null, tel1: v("edTel"), email: (v("edEmail") || "").toLowerCase() || null,
+      contato: v("edContato"), endereco: v("edEnd"), numero: v("edNum"), bairro: v("edBairro"), cidade: v("edCidade"),
+      uf: (v("edUf") || "").toUpperCase() || null, cep: digitos($("edCep").value) || null, obs: v("edObs"),
+      xml_emails: xs.length ? xs : null, contadores: marc.length ? Object.fromEntries(marc.map((k) => [k, true])) : null,
+      criado: {".sv": "timestamp"}, criado_por: sessao.email};
+    for (const k of Object.keys(novo)) if (novo[k] === null) delete novo[k];
+    $("edSalvar").disabled = true; mostrar($("fichaMsg"), "aviso", "Cadastrando…");
+    try {
+      const ja = await db(`gestor/clientes/${doc}`);       // alguém cadastrou agora há pouco em outro lugar?
+      if (ja) { CAD.cli[doc] = ja; $("edSalvar").disabled = false; conferir(); mostrar($("fichaMsg"), "erro", "Esse CNPJ/CPF acabou de ser cadastrado por outra pessoa."); return; }
+      await db(`gestor/clientes/${doc}`, "PUT", novo);
+      CAD.cli[doc] = Object.assign({}, novo, {criado: Date.now()});
+      anotarCad("celular: cliente novo", doc, nome);
+      desenharCadastro(); abrirCliente(doc); mostrar($("fichaMsg"), "ok", "✔ Cliente cadastrado na nuvem.");
+    } catch (e) {
+      $("edSalvar").disabled = false;
+      mostrar($("fichaMsg"), "erro", e.permissao ? "Sem permissão para cadastrar (confira o seu acesso com o suporte)." : "Não consegui cadastrar (confira a internet).");
+    }
+  };
+  $("nvDoc").focus();
 }
 
 // ---- quem entra só para o cadastro (sem lojas de gerente)
