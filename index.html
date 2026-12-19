@@ -842,6 +842,7 @@ function tagComissao(c) {
   if (c.comissao === "Parceiro Comissionado") return ' <span class="tag v">comissionado</span>';
   return "";
 }
+function telsContador(c) { const t = (c && c.telefones) || []; return (Array.isArray(t) ? t : Object.values(t)).map(digitos).filter(Boolean); }
 function nomeContador(cod) { return (CAD.cont[cod] && CAD.cont[cod].nome) || cod; }
 function contadoresDe(c) { return Object.keys((c && c.contadores) || {}).filter((k) => c.contadores[k]); }
 function clientesDoContador(cod) { return Object.entries(CAD.cli).filter(([, c]) => c.contadores && c.contadores[cod]); }
@@ -904,7 +905,7 @@ function desenharCadastro() {
   } else {
     const lista = Object.entries(CAD.cont).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
     for (const [cod, c] of lista) {
-      if (!casa(c.nome, (c.emails || []).join(" "), c.whatsapp, c.pix)) continue;
+      if (!casa(c.nome, (c.emails || []).join(" "), c.whatsapp, c.pix, telsContador(c).join(" "))) continue;
       if (++n > 150) break;
       const qt = clientesDoContador(cod).length;
       html += `<div class="cartao cadItem" data-cont="${esc(cod)}"><div class="cli">${esc(c.nome)}</div>
@@ -1050,7 +1051,9 @@ function abrirContador(cod) {
       <div class="inf">${c.geral ? "Cadastro geral" : "Contador"}${codContador(c) ? " · " + esc(codContador(c)) : ""} · ${clis.length} cliente${clis.length === 1 ? "" : "s"}</div></div>
       <button class="bt mini sec" onclick="fecharModal()">✕</button></div>`;
   h += botoesFone(c.whatsapp);
-  const dados = linhaFicha("WhatsApp", fmtFone(c.whatsapp)) + linhaFicha("Comissão", c.geral ? "" : c.comissao)
+  const dados = linhaFicha("WhatsApp", fmtFone(c.whatsapp))
+    + telsContador(c).map((t) => linhaFicha("Telefone", fmtFone(t), `<a class="bt mini sec" href="tel:${esc(t)}">Ligar</a>`)).join("")
+    + linhaFicha("Comissão", c.geral ? "" : c.comissao)
     + linhaFicha("PIX" + (c.tipo_pix ? " (" + c.tipo_pix + ")" : ""), c.pix, c.pix ? btCopiar(c.pix) : "")
     + (c.emails || []).map((e) => linhaFicha("E-mail", e, btCopiar(e))).join("");
   if (dados) h += '<div class="titulo">Dados</div>' + dados;
@@ -1155,6 +1158,7 @@ function editarContador(cod) {
         .map((o) => `<option value="${esc(o)}" ${(c.comissao || "") === o ? "selected" : ""}>${esc(o || "Não definida")}</option>`).join("")}</select>`)
     + `<label for="edTipo">Tipo da chave PIX</label><select id="edTipo">${["", "CPF", "CNPJ", "Telefone", "E-mail", "Aleatória"]
         .map((o) => `<option value="${esc(o)}" ${(c.tipo_pix || "") === o ? "selected" : ""}>${esc(o || "—")}</option>`).join("")}</select>`
+    + campo("edTels", "Outros telefones (um por linha)", telsContador(c).map(fmtFone).join("\n"), "area")
     + campo("edEmails", "E-mails do contador (um por linha)", (c.emails || []).join("\n"), "area")
     + `<div class="inf" style="margin-top:6px">Mudar os e-mails aqui não muda quem recebe o XML: isso fica na ficha de cada cliente.</div>`
     + `<div class="botoes"><button class="bt" id="edSalvar">Salvar</button><button class="bt sec" id="edCancelar">Cancelar</button></div>`;
@@ -1166,8 +1170,11 @@ function editarContador(cod) {
     const ruins = emailsInvalidos($("edEmails").value);
     if (ruins.length) { mostrar($("fichaMsg"), "erro", "E-mail inválido: " + ruins.join(", ")); return; }
     const es = listaEmails($("edEmails").value);
+    const tels = [...new Set($("edTels").value.split(/\n|[,;\/]/).map((t) => digitos(t).replace(/^55(?=\d{10,11}$)/, "")).filter(Boolean))];
+    const ruimTel = tels.find((t) => t.length < 10 || t.length > 11);
+    if (ruimTel) { mostrar($("fichaMsg"), "erro", "Telefone incompleto: " + ruimTel + " (precisa do DDD)."); return; }
     const novo = {nome, whatsapp: digitos($("edWhats").value), pix: $("edPix").value.trim(), emails: es.length ? es : null,
-      tipo_pix: $("edTipo").value || null};
+      tipo_pix: $("edTipo").value || null, telefones: tels.length ? tels : null};
     if (!c.geral) novo.comissao = $("edCom").value || null;
     const [patch, mud] = diferencas(c, novo);
     if (mud.length) { patch.alterado = {".sv": "timestamp"}; patch.alterado_por = sessao.email; }
