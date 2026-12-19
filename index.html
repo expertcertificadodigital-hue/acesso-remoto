@@ -84,6 +84,7 @@
   .maq .n { flex:1; } .maq .n small { display:block; color:var(--suave); font-size:12px; }
   .tag { display:inline-block; font-size:11px; font-weight:600; border-radius:10px; padding:1px 7px; margin:3px 4px 0 0; }
   .tag.r { background:#FDECEB; color:var(--erro); } .tag.a { background:var(--avisof); color:var(--aviso); }
+  .tag.v { background:#E6F4EA; color:#1E7B34; }
   .tag.o { background:#EAF7F1; color:var(--ok); }
   /* v1.80.56: resumo do dia (o Painel do PC publica; o celular pode pedir um novo) */
   .resInfo { font-size:14px; } .resInfo small { display:block; color:var(--suave); font-size:12px; margin-top:2px; }
@@ -834,6 +835,13 @@ const semAcento = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, ""
 function foneBr(t) { let d = digitos(t); if (!d) return ""; if (d.length <= 11) d = "55" + d; return d; }
 function fmtFone(t) { const d = digitos(t).replace(/^55(?=\d{10,11}$)/, ""); return d.length === 11 ? d.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3")
   : d.length === 10 ? d.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3") : (t || ""); }
+// v1.80.71: número e grupo do contador (vêm da planilha Email_Contadores, unificada na nuvem pelo Gestor)
+function codContador(c) { return c && c.numero != null ? (c.geral ? "G" : "Nº ") + c.numero : ""; }
+function tagComissao(c) {
+  if (!c || c.geral) return c && c.geral ? ' <span class="tag a">Cadastro geral</span>' : "";
+  if (c.comissao === "Parceiro Comissionado") return ' <span class="tag v">comissionado</span>';
+  return "";
+}
 function nomeContador(cod) { return (CAD.cont[cod] && CAD.cont[cod].nome) || cod; }
 function contadoresDe(c) { return Object.keys((c && c.contadores) || {}).filter((k) => c.contadores[k]); }
 function clientesDoContador(cod) { return Object.entries(CAD.cli).filter(([, c]) => c.contadores && c.contadores[cod]); }
@@ -842,6 +850,7 @@ function montarCadastro(el) {
   el.innerHTML = `
     <div class="chips" id="cadModo"><span class="chip sel" data-m="cli">Clientes</span><span class="chip" data-m="cont">Contadores</span>
       <span class="chip" data-m="atr" id="cadChipAtr" style="display:none">💰 Atrasados</span>
+      <span class="chip" data-m="xml" id="cadChipXml" style="display:none">📨 Faltam XML</span>
       <span class="chip" id="cadNovo" style="margin-left:auto;display:none;background:var(--azul);color:#fff;border-color:var(--azul)">+ Novo</span>
       <span class="chip" id="cadAtual" title="Atualizar">🔄</span></div>
     <input class="busca" id="cadBusca" placeholder="Pesquisar nome, fantasia, CNPJ, contador ou e-mail" autocomplete="off">
@@ -860,9 +869,12 @@ function montarCadastro(el) {
 async function carregarCadastro() {
   $("cadEstado").textContent = "Carregando…";
   try {
-    const [cli, cont, fin] = await Promise.all([db("gestor/clientes"), db("gestor/contadores"),
-      podeCad("financeiro_ver") ? db("gestor/clientes_fin").catch(() => ({})) : Promise.resolve({})]);
-    CAD.cli = cli || {}; CAD.cont = cont || {}; CAD.fin = fin || {}; CAD.lido = Date.now();
+    const [cli, cont, fin, xml] = await Promise.all([db("gestor/clientes"), db("gestor/contadores"),
+      podeCad("financeiro_ver") ? db("gestor/clientes_fin").catch(() => ({})) : Promise.resolve({}),
+      db("gestor/xml_faltam").catch(() => null)]);
+    CAD.cli = cli || {}; CAD.cont = cont || {}; CAD.fin = fin || {}; CAD.xml = xml && xml.mes ? xml : null; CAD.lido = Date.now();
+    $("cadChipXml").style.display = CAD.xml ? "" : "none";
+    if (CAD.xml) $("cadChipXml").textContent = `📨 Faltam XML ${Object.keys(CAD.xml.docs || {}).length}`;
     $("cadEstado").textContent = `${Object.keys(CAD.cli).length} clientes · ${Object.keys(CAD.cont).length} contadores · atualizado às ` +
       new Date().toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
     desenharCadastro();
@@ -876,6 +888,7 @@ function desenharCadastro() {
   const q = semAcento($("cadBusca").value.trim()), qd = digitos(q);
   const casa = (...t) => !q || t.some((x) => semAcento(x).includes(q)) || (qd.length >= 3 && t.some((x) => digitos(x).includes(qd)));
   let html = "", n = 0;
+  if (CAD.modo === "xml") { desenharFaltam(casa); return; }
   if (CAD.modo === "cli" || CAD.modo === "atr") {
     let lista = Object.entries(CAD.cli).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
     if (CAD.modo === "atr") lista = lista.filter(([d]) => sitFin(d).vencidos > 0).sort((a, b) => sitFin(b[0]).atraso - sitFin(a[0]).atraso);
@@ -895,12 +908,50 @@ function desenharCadastro() {
       if (++n > 150) break;
       const qt = clientesDoContador(cod).length;
       html += `<div class="cartao cadItem" data-cont="${esc(cod)}"><div class="cli">${esc(c.nome)}</div>
-        <div class="inf">${qt} cliente${qt === 1 ? "" : "s"}${c.whatsapp ? " · " + esc(fmtFone(c.whatsapp)) : ""}</div></div>`;
+        <div class="inf">${codContador(c) ? esc(codContador(c)) + " · " : ""}${qt} cliente${qt === 1 ? "" : "s"}${c.whatsapp ? " · " + esc(fmtFone(c.whatsapp)) : ""}${tagComissao(c)}</div></div>`;
     }
   }
   $("cadLista").innerHTML = html || '<div class="vazio">Nada encontrado.</div>';
   if (n > 150) $("cadLista").insertAdjacentHTML("beforeend", '<div class="vazio" style="padding:8px">Mostrando 150. Pesquise para achar os outros.</div>');
   $("cadLista").querySelectorAll(".cadItem").forEach((d) => d.onclick = () => d.dataset.doc ? abrirCliente(d.dataset.doc) : abrirContador(d.dataset.cont));
+}
+
+// ---- v1.80.71: "Faltam chegar" do reenvio de XML (o Gestor publica em gestor/xml_faltam; a cobrança é aberta no WhatsApp)
+function quandoTxt(ms) { return typeof ms === "number" ? new Date(ms).toLocaleString("pt-BR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : ""; }
+function whatsDoCliente(doc) { const c = CAD.cli[doc] || {}; return digitos(c.whatsapp || c.celular || ""); }
+function desenharFaltam(casa) {
+  const x = CAD.xml; if (!x) { $("cadLista").innerHTML = '<div class="vazio">O Gestor ainda não publicou a lista.</div>'; return; }
+  const lista = Object.entries(x.docs || {}).sort((a, b) => (!!a[1].cobrado - !!b[1].cobrado) || String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
+  const cobrados = lista.filter(([, d]) => d.cobrado).length;
+  let html = `<div class="cartao"><div class="cli">Faltam chegar o XML de ${esc(x.mes)}: ${lista.length}${x.total ? " de " + x.total : ""} cliente${lista.length === 1 ? "" : "s"}</div>
+    <div class="inf">${cobrados} já cobrado${cobrados === 1 ? "" : "s"} · lista do Gestor de ${esc(quandoTxt(x.em) || "-")}. A mensagem abre no WhatsApp: confira e envie.</div></div>`;
+  let n = 0;
+  for (const [doc, d] of lista) {
+    if (!casa(d.nome, d.fantasia, doc)) continue;
+    n++;
+    const tem = whatsDoCliente(doc).length >= 10;
+    html += `<div class="cartao"><div class="cli lk" data-doc="${esc(doc)}" style="cursor:pointer">${esc(d.nome)}${CAD.cli[doc] ? " ›" : ""}</div>
+      <div class="inf">${d.fantasia ? esc(d.fantasia) + " · " : ""}${esc(fmtDoc(doc))}${d.cobrado ? ` <span class="tag v">cobrado ${esc(String(d.cobrado).slice(0, 11))}</span>` : ""}</div>
+      <div class="botoes" style="margin-top:6px">${tem ? `<button class="bt mini" style="background:#1FA855" data-cobrar="${esc(doc)}">💬 ${d.cobrado ? "Cobrar de novo" : "Cobrar no WhatsApp"}</button>`
+        : '<span class="tag a">sem WhatsApp no cadastro</span>'}</div></div>`;
+  }
+  if (!n && lista.length) html += '<div class="vazio">Nada encontrado.</div>';
+  if (!lista.length) html += '<div class="vazio">✔ Todos os clientes mandaram o XML do mês.</div>';
+  $("cadLista").innerHTML = html;
+  $("cadLista").querySelectorAll(".lk[data-doc]").forEach((e) => e.onclick = () => { if (CAD.cli[e.dataset.doc]) abrirCliente(e.dataset.doc); });
+  $("cadLista").querySelectorAll("[data-cobrar]").forEach((b) => b.onclick = () => cobrarXml(b.dataset.cobrar));
+}
+async function cobrarXml(doc) {
+  const x = CAD.xml, d = (x.docs || {})[doc]; if (!d) return;
+  let f = whatsDoCliente(doc); if (!(f.length >= 12 && f.startsWith("55"))) f = "55" + f;
+  const empresa = d.fantasia || d.nome;
+  const texto = String(x.texto || "Olá, tudo bem?\n\nAinda não recebi os XML das notas fiscais de {mes} da empresa {empresa}.")
+    .split("{mes}").join(x.mes).split("{empresa}").join(empresa);
+  window.open(`https://wa.me/${f}?text=${encodeURIComponent(texto)}`, "_blank");
+  const agora = new Date(), p2 = (v) => String(v).padStart(2, "0");
+  const quando = `${p2(agora.getDate())}/${p2(agora.getMonth() + 1)} ${p2(agora.getHours())}:${p2(agora.getMinutes())}`;
+  d.cobrado = quando; d.cobrado_por = sessao.email; desenharCadastro();
+  try { await db(`gestor/xml_faltam/docs/${doc}`, "PATCH", {cobrado: quando, cobrado_por: sessao.email}); } catch (e) {}
 }
 
 // ---- fichas (na janela de baixo)
@@ -996,10 +1047,11 @@ function abrirContador(cod) {
   const c = CAD.cont[cod]; if (!c) return;
   const clis = clientesDoContador(cod).sort((a, b) => String(a[1].nome).localeCompare(String(b[1].nome), "pt-BR"));
   let h = `<div class="topoFicha"><div><div class="cli" style="font-size:17px">${esc(c.nome)}</div>
-      <div class="inf">Contador · ${clis.length} cliente${clis.length === 1 ? "" : "s"}</div></div>
+      <div class="inf">${c.geral ? "Cadastro geral" : "Contador"}${codContador(c) ? " · " + esc(codContador(c)) : ""} · ${clis.length} cliente${clis.length === 1 ? "" : "s"}</div></div>
       <button class="bt mini sec" onclick="fecharModal()">✕</button></div>`;
   h += botoesFone(c.whatsapp);
-  const dados = linhaFicha("WhatsApp", fmtFone(c.whatsapp)) + linhaFicha("PIX", c.pix, c.pix ? btCopiar(c.pix) : "")
+  const dados = linhaFicha("WhatsApp", fmtFone(c.whatsapp)) + linhaFicha("Comissão", c.geral ? "" : c.comissao)
+    + linhaFicha("PIX" + (c.tipo_pix ? " (" + c.tipo_pix + ")" : ""), c.pix, c.pix ? btCopiar(c.pix) : "")
     + (c.emails || []).map((e) => linhaFicha("E-mail", e, btCopiar(e))).join("");
   if (dados) h += '<div class="titulo">Dados</div>' + dados;
   h += '<div class="titulo">Clientes</div>' + (clis.length ? clis.map(([d, x]) => `<div class="fl lk" data-doc="${esc(d)}"><div>${esc(x.nome)} ›<small>${esc(fmtDoc(d))}</small></div></div>`).join("")
@@ -1099,6 +1151,10 @@ function editarContador(cod) {
   let h = `<div class="topoFicha"><div><div class="cli" style="font-size:17px">Editar contador</div></div>
       <button class="bt mini sec" id="edVoltar">✕</button></div>`
     + campo("edNome", "Nome", c.nome) + `<div class="linha"><div>${campo("edWhats", "WhatsApp", c.whatsapp, "tel")}</div><div>${campo("edPix", "Chave PIX", c.pix)}</div></div>`
+    + (c.geral ? "" : `<label for="edCom">Comissão</label><select id="edCom">${["", "Parceiro Comissionado", "Parceiro Não Comissionado"]
+        .map((o) => `<option value="${esc(o)}" ${(c.comissao || "") === o ? "selected" : ""}>${esc(o || "Não definida")}</option>`).join("")}</select>`)
+    + `<label for="edTipo">Tipo da chave PIX</label><select id="edTipo">${["", "CPF", "CNPJ", "Telefone", "E-mail", "Aleatória"]
+        .map((o) => `<option value="${esc(o)}" ${(c.tipo_pix || "") === o ? "selected" : ""}>${esc(o || "—")}</option>`).join("")}</select>`
     + campo("edEmails", "E-mails do contador (um por linha)", (c.emails || []).join("\n"), "area")
     + `<div class="inf" style="margin-top:6px">Mudar os e-mails aqui não muda quem recebe o XML: isso fica na ficha de cada cliente.</div>`
     + `<div class="botoes"><button class="bt" id="edSalvar">Salvar</button><button class="bt sec" id="edCancelar">Cancelar</button></div>`;
@@ -1110,7 +1166,11 @@ function editarContador(cod) {
     const ruins = emailsInvalidos($("edEmails").value);
     if (ruins.length) { mostrar($("fichaMsg"), "erro", "E-mail inválido: " + ruins.join(", ")); return; }
     const es = listaEmails($("edEmails").value);
-    const [patch, mud] = diferencas(c, {nome, whatsapp: digitos($("edWhats").value), pix: $("edPix").value.trim(), emails: es.length ? es : null});
+    const novo = {nome, whatsapp: digitos($("edWhats").value), pix: $("edPix").value.trim(), emails: es.length ? es : null,
+      tipo_pix: $("edTipo").value || null};
+    if (!c.geral) novo.comissao = $("edCom").value || null;
+    const [patch, mud] = diferencas(c, novo);
+    if (mud.length) { patch.alterado = {".sv": "timestamp"}; patch.alterado_por = sessao.email; }
     if (!mud.length) { abrirContador(cod); return; }
     $("edSalvar").disabled = true; mostrar($("fichaMsg"), "aviso", "Salvando…");
     try {
