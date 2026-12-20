@@ -34,6 +34,8 @@
   .bt[disabled] { opacity:.5; cursor:default; }
   .bt.sec { background:#E9ECF1; color:var(--texto); }
   .bt.sec:hover { background:#DDE2E9; }
+  .bt.alerta { background:#D93025; color:#fff; }
+  .bt.alerta:hover { background:#B3261E; }
   .link { background:none; border:0; color:var(--azul); font:inherit; font-size:13px; cursor:pointer; padding:6px 0; }
   .msg { font-size:14px; margin-top:10px; min-height:20px; }
   .msg.erro { color:var(--erro); } .msg.ok { color:var(--ok); } .msg.aviso { color:var(--aviso); }
@@ -194,6 +196,7 @@
       <div class="cartao">
         <div class="resInfo" id="resInfo">Carregando…</div>
         <div class="botoes" style="margin-top:8px"><button class="bt" id="resAtualizar">🔄 Atualizar agora</button>
+          <button class="bt alerta" id="resParar" style="display:none">⏹ Parar</button>
           <button class="bt sec" id="resCopiar">Copiar</button><button class="bt sec" id="resWhats">WhatsApp</button></div>
         <div class="msg" id="resMsg"></div>
       </div>
@@ -792,7 +795,7 @@ function trocarAba(a) {
 
 // ---------- resumo do dia (v1.80.56): o Painel do PC publica em resumo_suporte (às 07:30 e a cada 30 min);
 // "Atualizar agora" grava resumo_pedido e o Painel (se estiver aberto) responde em até ~1 min.
-let resumoAtual = null, pedindoResumo = false;
+let resumoAtual = null, pedindoResumo = false, pararResumo = false;
 function quandoTxt(ms) {
   if (!ms) return "";
   const m = Math.round((Date.now() - ms) / 60000);
@@ -813,19 +816,24 @@ async function carregarResumo() {
 }
 async function pedirResumo() {
   if (pedindoResumo) return;
-  pedindoResumo = true; $("resAtualizar").disabled = true;
+  pedindoResumo = true; pararResumo = false; $("resAtualizar").disabled = true;
+  $("resAtualizar").style.display = "none"; $("resParar").style.display = "";      // v1.80.77: botão Parar enquanto espera
   const t = Date.now();
   try {
     await db("resumo_pedido", "PUT", {ts: t, por: "celular"});
     for (let i = 0; i < 30; i++) {                       // até ~2 min
       mostrar($("resMsg"), "", `Pedindo ao Painel do computador… (${(i + 1) * 4} s)`);
-      await new Promise((ok) => setTimeout(ok, 4000));
+      for (let s = 0; s < 8 && !pararResumo; s++) await new Promise((ok) => setTimeout(ok, 500));
+      if (pararResumo) { mostrar($("resMsg"), "", "Parado. Mostrando o último resumo."); return; }
       const r = await db("resumo_suporte").catch(() => null);
       if (r && (r.pedido || 0) >= t) { desenharResumo(r); mostrar($("resMsg"), "ok", "✔ Resumo atualizado agora."); return; }
     }
     mostrar($("resMsg"), "erro", "O Painel não respondeu — ele está aberto no computador? Mostrando o último resumo.");
   } catch (e) { mostrar($("resMsg"), "erro", "Não consegui pedir (confira a internet ou as regras do Firebase)."); }
-  finally { pedindoResumo = false; $("resAtualizar").disabled = false; }
+  finally {
+    pedindoResumo = false; $("resAtualizar").disabled = false;
+    $("resAtualizar").style.display = ""; $("resParar").style.display = "none";
+  }
 }
 // ---------- cadastro do Gestor Expert (v1.80.66): clientes e contadores na nuvem (gestor/...).
 // O suporte vê na aba "📇 Cadastro"; quem tem acesso só ao cadastro (tela Usuários do Gestor) vê só ela.
@@ -1066,6 +1074,18 @@ function abrirContador(cod) {
 }
 
 // ---- edição
+// v1.80.77: valor em reais digitado como no caixa: 10400 -> 104,00
+function reaisTxt(v) {
+  if (v === null || v === undefined || String(v).trim() === "") return "";
+  const n = parseFloat(String(v).replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+  return isNaN(n) ? String(v) : n.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+function mascaraReais(el) {
+  const d = digitos(el.value).replace(/^0+/, "").slice(0, 9);
+  if (!d) { el.value = ""; return; }
+  const c = d.padStart(3, "0");
+  el.value = c.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + c.slice(-2);
+}
 function campo(id, rot, valor, tipo) {
   return `<label for="${id}">${esc(rot)}</label>` + (tipo === "area" ? `<textarea id="${id}" rows="3">${esc(valor || "")}</textarea>`
     : `<input id="${id}" value="${esc(valor || "")}" ${tipo ? `inputmode="${tipo}"` : ""} autocomplete="off">`);
@@ -1102,7 +1122,7 @@ function editarCliente(doc) {
        <div class="listaMarca" id="edConts">${conts.map(([k, x]) => `<label class="marca" data-n="${esc(semAcento(x.nome))}"><input type="checkbox" value="${esc(k)}" ${marcados.has(k) ? "checked" : ""}> ${esc(x.nome)}</label>`).join("")}</div>`
     + campo("edObs", "Observação", c.obs, "area");
   if (podeCad("financeiro_editar")) h += '<div class="titulo">Mensalidade</div>'
-    + `<div class="linha"><div>${campo("edMens", "Valor", fin.mensalidade, "decimal")}</div><div>${campo("edDia", "Dia do vencimento", fin.dia_venc, "numeric")}</div></div>`
+    + `<div class="linha"><div>${campo("edMens", "Valor", reaisTxt(fin.mensalidade), "numeric")}</div><div>${campo("edDia", "Dia do vencimento", fin.dia_venc, "numeric")}</div></div>`
     + `<label for="edForma">Forma de pagamento</label><select id="edForma"><option value=""></option>${[...new Set([...FORMAS, fin.forma_pag].filter(Boolean))]
         .map((f) => `<option ${f === fin.forma_pag ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>`
     + `<div class="inf" style="margin-top:6px">O que você salvar aqui não é trocado pelos boletos.</div>`;
@@ -1113,6 +1133,7 @@ function editarCliente(doc) {
   ordenar();
   $("edBuscaCont").oninput = () => { const q = semAcento($("edBuscaCont").value); $("edConts").querySelectorAll(".marca").forEach((l) =>
     l.style.display = !q || l.dataset.n.includes(q) || l.querySelector("input").checked ? "" : "none"); };
+  $("edMens").oninput = () => mascaraReais($("edMens"));
   $("edVoltar").onclick = $("edCancelar").onclick = () => abrirCliente(doc);
   $("edSalvar").onclick = async () => {
     const nome = $("edNome").value.trim();
@@ -1310,6 +1331,7 @@ async function abrirSuporte() {
   $("buscaSup").oninput = desenharSuporte;
   document.querySelectorAll(".abas button").forEach((b) => b.onclick = () => trocarAba(b.dataset.aba));
   $("resAtualizar").onclick = pedirResumo;
+  $("resParar").onclick = () => { pararResumo = true; };
   $("resCopiar").onclick = async () => { if (!resumoAtual) return; try { await navigator.clipboard.writeText(resumoAtual.texto); mostrar($("resMsg"), "ok", "✔ Copiado."); } catch (e) { mostrar($("resMsg"), "erro", "Não consegui copiar."); } };
   $("resWhats").onclick = () => { if (resumoAtual) window.open("https://wa.me/?text=" + encodeURIComponent(resumoAtual.texto), "_blank"); };
   if (location.hash === "#mensalidade") trocarAba("mens");
