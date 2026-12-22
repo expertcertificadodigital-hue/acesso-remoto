@@ -18,7 +18,8 @@ self.addEventListener("push", (e) => {
     icon: "icone-192.png",
     badge: "icone-192.png",
     timestamp: Date.now(),
-    data: { url: self.registration.scope + (d.url || "") }
+    // v1.80.94: o aviso de desconto da Força de Vendas abre o painel do gerente no servidor da loja (endereço completo)
+    data: { url: (typeof d.abrir === "string" && /^https?:\/\/[\w.\-]+(:\d+)?\/vendas\/gerente\.html$/.test(d.abrir)) ? d.abrir : self.registration.scope + (d.url || "") }
   };
   e.waitUntil(self.registration.showNotification(titulo, opcoes));
 });
@@ -27,6 +28,7 @@ self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
   e.waitUntil((async () => {
+    if (!url.startsWith(self.registration.scope)) return self.clients.openWindow(url);   // painel da Força de Vendas
     const abertas = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const c of abertas) {
       if (c.url.startsWith(self.registration.scope) && "focus" in c) {
